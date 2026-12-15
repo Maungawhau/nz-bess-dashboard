@@ -13,7 +13,7 @@
   /* battery identity - used ONLY for batteries */
   --b1:#2a78d6; --b2:#eb6834; --b3:#1baf7a; --b4:#eda100; --b5:#e87ba4; --b6:#008300; --b7:#6250d6; --b8:#e34948;
   /* revenue streams - neutral, never a battery colour */
-  --arb:#3a3936; --res:#a9a8a1; --fir:#55544f; --sir:#b9b8b1;
+  --arb:#3a3936; --res:#a9a8a1; --con:#e4e3de; --fir:#55544f; --sir:#b9b8b1;
   --ev-lrs:rgba(250,178,25,.22); --ev-hvdc:rgba(98,80,214,.14); --ev-sep:rgba(120,119,114,.16); --ev-trip:#d03b3b;
   --price:#3a3936; --neg:#d03b3b; --pos:#2a78d6; --mid:#f0efec; --accent:#0b0b0b;
 }
@@ -23,7 +23,7 @@
     --surface-0:#111110; --surface-1:#1a1a19; --border:#2e2e2b; --grid:#262624;
     --text-primary:#f0efec; --text-secondary:#c3c2b7; --text-muted:#8f8e86;
     --b1:#3987e5; --b2:#d95926; --b3:#199e70; --b4:#c98500; --b5:#d55181; --b6:#008300; --b7:#9085e9; --b8:#e66767;
-    --arb:#e6e5e0; --res:#7d7c76; --fir:#d2d1ca; --sir:#7d7c76;
+    --arb:#e6e5e0; --res:#7d7c76; --con:#3d3d3a; --fir:#d2d1ca; --sir:#7d7c76;
     --ev-lrs:rgba(250,178,25,.22); --ev-hvdc:rgba(144,133,233,.20); --ev-sep:rgba(200,199,190,.14); --ev-trip:#e66767;
     --price:#e6e5e0; --neg:#e66767; --pos:#3987e5; --mid:#383835; --accent:#f0efec;
   }
@@ -134,7 +134,7 @@ td.wrap{white-space:normal;text-align:left;min-width:150px}
         <div><h2 id="perTitle">Revenue each month</h2><div class="muted" id="perSub">Stacked by battery</div></div>
         <div class="ctrls">
           <div class="seg" id="perGran"><button data-g="week">Week</button><button data-g="month" aria-pressed="true">Month</button></div>
-          <div class="seg" id="perSplit"><button data-s="bess" aria-pressed="true">By battery</button><button data-s="stream">Arbitrage vs reserves</button></div>
+          <div class="seg" id="perSplit"><button data-s="bess" aria-pressed="true">By battery</button><button data-s="stream">By revenue stream</button></div>
         </div>
       </div>
       <div id="perChart" class="chart"></div>
@@ -149,7 +149,7 @@ td.wrap{white-space:normal;text-align:left;min-width:150px}
     <div class="card">
       <div class="card-head">
         <div><h2>When in the day is the money made?</h2><div class="muted" id="hourSub">Total arbitrage $ by hour of day over the period. Charging hours show as negative (energy bought), peak hours as positive (energy sold).</div></div>
-        <div class="seg" id="hourMode"><button data-h="arb" aria-pressed="true">Arbitrage</button><button data-h="res">Reserves</button></div>
+        <div class="seg" id="hourMode"><button data-h="arb" aria-pressed="true">Arbitrage</button><button data-h="res">Reserves</button><button data-h="con">Constrained-on</button></div>
       </div>
       <div id="hourChart" class="chart"></div>
     </div>
@@ -213,7 +213,14 @@ td.wrap{white-space:normal;text-align:left;min-width:150px}
       <p><b>Revenue = arbitrage + reserves</b>, calculated from Electricity Authority EMI data and refreshed every night.</p>
       <p><b>Arbitrage</b> = energy sold (discharge MWh × node price) − energy bought (charge MWh × node price), for each half-hour, at the battery's own node.</p>
       <p><b>Reserves</b> = FIR and SIR megawatts cleared × the island reserve price × 0.5 h. Batteries are paid to stand by; they earn this whether or not a reserve event happens.</p>
-      <p><b>What is not included:</b> hedges and contracts, frequency keeping, constrained-on payments, transmission charges, reserve cost allocation, losses, and the cost of building and running the battery. This is gross spot-market revenue, not profit.</p>
+      <p><b>Constrained-on compensation (estimated)</b> is paid when the System Operator dispatches a battery "out of merit" against the final price for the half-hour (Code clauses 13.202–13.204). Under real-time pricing the final price is the average of the six 5-minute dispatch prices, so this happens regularly to fast-moving batteries. A battery can be dispatched in a high-priced 5-minute interval at an offer above the half-hour average, or be dispatched to charge (often while providing interruptible-load reserve) at a price above its bid. The compensation is the dispatched quantity × the gap between the offer or bid price and the final price. There are three parts:</p>
+      <ul>
+        <li><b>Energy:</b> discharge dispatched from offer tranches priced above the final price at the battery's node.</li>
+        <li><b>Charging:</b> charging dispatched under bid tranches priced below the final price.</li>
+        <li><b>Reserves:</b> FIR/SIR dispatched from reserve offer tranches priced above the final reserve price.</li>
+      </ul>
+      <p>The dashboard rebuilds this from EMI's offers, bids and 5-minute dispatch, using each half-hour's last offer or bid, as the Code requires. It is <b>an estimate, not the clearing manager's figure</b>. The official calculation caps quantities using metered volumes (not published daily), and excludes frequency-keeping and ramp-down cases, which aren't modelled here. Cleared reserve is published per unit, not per reserve class, so it is allocated across all of the unit's reserve tranches. EMI's official constrained-on dataset has not been updated since February 2022, so there is nothing published to check against. Treat it as indicative: it is included in total revenue, and shown separately everywhere revenue is split.</p>
+      <p><b>What is not included:</b> hedges and contracts, frequency keeping, constrained-off payments, transmission charges, reserve cost allocation, losses, and the cost of building and running the battery. This is gross spot-market revenue, not profit.</p>
       <p><b>Data.</b> Each battery is two dispatch units at its connection point: an injection unit (discharge) and an offtake unit (charging). Discharge comes from cleared generation, charging from dispatched load, and reserves from FIR/SIR cleared on both units. Five-minute dispatch is averaged to half-hours. The most recent days use EMI's interim prices, which are replaced automatically once prices are declared final (usually within 2 business days, longer over weekends and holidays). The header shows how many days are still interim.</p>
       <p><b>Round-trip efficiency</b> is measured from dispatch, so it reads low for batteries that mostly sit on reserve. Their small top-up charging is dispatched, but energy delivered when reserves are triggered is not.</p>
       <p><b>Revenue per MW</b> is annualised: revenue ÷ battery MW × 365 ÷ active days in the period, counted from each battery's first day of activity (so commissioning gaps don't dilute it). Testing periods are included.</p>

@@ -53,7 +53,7 @@ function sum(rows) {
   const t = {};
   for (const r of rows) for (const [k, v] of Object.entries(r)) if (typeof v === "number") t[k] = (t[k] || 0) + v;
   t.n = rows.length;
-  ["discharge_mwh", "charge_mwh", "arbitrage_rev", "reserve_rev", "fir_rev", "sir_rev", "total_rev", "discharge_rev", "charge_cost", "fir_mwh", "sir_mwh"].forEach((k) => (t[k] = t[k] || 0));
+  ["discharge_mwh", "charge_mwh", "arbitrage_rev", "reserve_rev", "fir_rev", "sir_rev", "total_rev", "discharge_rev", "charge_cost", "fir_mwh", "sir_mwh", "con_total", "con_energy", "con_reserve", "con_charge"].forEach((k) => (t[k] = t[k] || 0));
   t.sell = t.discharge_mwh ? t.discharge_rev / t.discharge_mwh : NaN;
   t.buy = t.charge_mwh ? t.charge_cost / t.charge_mwh : NaN;
   return t;
@@ -104,7 +104,7 @@ function evTable() {
   const cell = (v, tot) => `${fmt$(v)}<span class="muted"> · ${tot > 0 ? fmtN((100 * v) / tot) : "–"}%</span>`;
   $("#evTable").innerHTML = `<thead><tr>${H.map((h, i) => `<th class="${i ? "" : "l"}">${h}</th>`).join("")}</tr></thead><tbody>` + sel().map((b) => {
     const t = { lrs: 0, hvdc: 0, sep: 0, event: 0, none: 0 };
-    rows.filter((r) => r[1] === b.id).forEach((r) => (t[r[2]] += r[3] + r[4]));
+    rows.filter((r) => r[1] === b.id).forEach((r) => (t[r[2]] += r[3] + r[4] + (r[5] || 0)));
     const tot = sum(D.daily.filter((r) => r.bess === b.id && inRange(r))).total_rev;
     return `<tr><td>${swatch(b.id)} ${b.name}</td><td><b>${fmt$(tot)}</b></td><td>${cell(t.lrs, tot)}</td><td>${cell(t.hvdc, tot)}</td><td>${cell(t.sep, tot)}</td><td>${cell(t.event, tot)}</td><td>${cell(t.none, tot)}</td></tr>`;
   }).join("") + "</tbody>";
@@ -121,11 +121,11 @@ async function latestDay() {
   // table
   const prev = (id) => D.daily.filter((r) => r.bess === id && r.date < day && r.date >= addDays(day, -30));
   const rank = (id, v) => { const all = D.daily.filter((r) => r.bess === id && r.date >= addDays(day, -30) && r.date <= day).map((r) => r.total_rev).sort((a, b) => b - a); return all.indexOf(v) + 1; };
-  const H = ["Battery", "Total", "Arbitrage", "Reserves", "vs 30-day average", "Rank in last 30 days", "Sold / bought", "Sell / buy $/MWh", "Peak price"];
+  const H = ["Battery", "Total", "Arbitrage", "Reserves", "Constr.-on (est.)", "vs 30-day average", "Rank in last 30 days", "Sold / bought", "Sell / buy $/MWh", "Peak price"];
   $("#ydTable").innerHTML = `<thead><tr>${H.map((h, i) => `<th class="${i ? "" : "l"}">${h}</th>`).join("")}</tr></thead><tbody>` + bs.map((b) => {
     const r = D.daily.find((x) => x.bess === b.id && x.date === day), t = sum([r]), p = prev(b.id), avg = p.length ? p.reduce((a, x) => a + x.total_rev, 0) / p.length : NaN;
     const diff = t.total_rev - avg, arrow = !isFinite(diff) ? "" : diff >= 0 ? "▲" : "▼";
-    return `<tr class="click" data-b="${b.id}" data-d="${day}"><td>${swatch(b.id)} ${b.name}</td><td><b>${fmt$(t.total_rev)}</b></td><td>${fmt$(t.arbitrage_rev)}</td><td>${fmt$(t.reserve_rev)}</td>
+    return `<tr class="click" data-b="${b.id}" data-d="${day}"><td>${swatch(b.id)} ${b.name}</td><td><b>${fmt$(t.total_rev)}</b></td><td>${fmt$(t.arbitrage_rev)}</td><td>${fmt$(t.reserve_rev)}</td><td>${fmt$(t.con_total)}</td>
       <td>${arrow} ${fmt$(Math.abs(diff))} <span class="muted">(avg ${fmt$(avg)})</span></td><td>${rank(b.id, r.total_rev)} of ${Math.min(31, p.length + 1)}</td>
       <td>${fmtN(t.discharge_mwh)} / ${fmtN(t.charge_mwh)} MWh</td><td>${fmtN(t.sell)} / ${fmtN(t.buy)}</td><td>$${fmtN(r.node_price_max)}</td></tr>`;
   }).join("") + "</tbody>";
@@ -187,6 +187,7 @@ function overview() {
     ["Total revenue", fmt$(t.total_rev), `${prettyDate(S.from)} – ${prettyDate(S.to)}`],
     ["From arbitrage", fmt$(t.arbitrage_rev), t.total_rev ? `${fmtN((100 * t.arbitrage_rev) / t.total_rev)}% of total` : ""],
     ["From reserves", fmt$(t.reserve_rev), `FIR ${fmt$(t.fir_rev)} · SIR ${fmt$(t.sir_rev)}`],
+    ["Constrained-on (est.)", fmt$(t.con_total), `energy ${fmt$(t.con_energy)} · charging ${fmt$(t.con_charge)} · reserves ${fmt$(t.con_reserve)}`],
     ["Revenue per MW", isFinite(perMWyr(t.total_rev, mwDays)) ? `${fmt$(perMWyr(t.total_rev, mwDays))}/yr` : "–", "annualised, all selected batteries"],
     ["Energy discharged", fmtMWh(t.discharge_mwh), `sold at $${fmtN(t.sell)}/MWh on average`],
   ];
@@ -215,7 +216,7 @@ function perChart(rows) {
   const traces = S.split === "bess"
     ? sel().map((b) => ({ type: "bar", name: b.name, x: lab, y: agg((r) => r.bess === b.id, "total_rev"),
         marker: { color: colorOf(b.id), line: { color: css("--surface-1"), width: 1 } }, hovertemplate: `%{y:$,.0f}<extra>${b.name}</extra>` }))
-    : [["arbitrage_rev", "Arbitrage", "--arb"], ["reserve_rev", "Reserves", "--res"]].map(([f, n, c]) => ({ type: "bar", name: n, x: lab, y: agg(() => true, f),
+    : [["arbitrage_rev", "Arbitrage", "--arb"], ["reserve_rev", "Reserves", "--res"], ["con_total", "Constrained-on (est.)", "--con"]].map(([f, n, c]) => ({ type: "bar", name: n, x: lab, y: agg(() => true, f),
         marker: { color: css(c), line: { color: css("--surface-1"), width: 1 } }, hovertemplate: `%{y:$,.0f}<extra>${n}</extra>` }));
   Plotly.react("perChart", traces, layout({ barmode: "relative", hovermode: "x unified", xaxis: { type: "category" }, yaxis: { ...money, title: { text: "revenue" } } }), cfg);
 }
@@ -241,13 +242,14 @@ function calChart(rows) {
 }
 
 function hourChart() {
-  const f = S.hour === "arb" ? 3 : 4;
+  const f = { arb: 3, res: 4, con: 5 }[S.hour];
   $("#hourSub").textContent = S.hour === "arb"
     ? "Total arbitrage $ by hour of day (NZ time, hour starting) over the period. Charging hours show as negative (energy bought), discharge hours as positive (energy sold)."
-    : "Total reserve $ by hour of day (NZ time, hour starting) over the period: when the batteries are paid to stand by.";
+    : S.hour === "res" ? "Total reserve $ by hour of day (NZ time, hour starting) over the period: when the batteries are paid to stand by."
+    : "Estimated constrained-on compensation by hour of day (NZ time, hour starting): when batteries were dispatched out of merit against the half-hour final price.";
   const traces = sel().map((b) => {
     const y = Array(24).fill(0);
-    D.hourly.rows.forEach((r) => { if (r[1] === b.id && r[0] >= S.from && r[0] <= S.to) y[r[2]] += r[f]; });
+    D.hourly.rows.forEach((r) => { if (r[1] === b.id && r[0] >= S.from && r[0] <= S.to) y[r[2]] += r[f] || 0; });
     return { type: "bar", name: b.name, x: y.map((_, h) => `${String(h).padStart(2, "0")}:00`), y, marker: { color: colorOf(b.id), line: { color: css("--surface-1"), width: 1 } },
       hovertemplate: `%{y:$,.0f}<extra>${b.name}</extra>` };
   });
@@ -267,12 +269,12 @@ function topTables(rows) {
 }
 
 function cmpTable(rows) {
-  const H = ["Battery", "Size", "Total revenue", "Arbitrage", "Reserves", "% from arbitrage", "Revenue per MW (annualised)"];
+  const H = ["Battery", "Size", "Total revenue", "Arbitrage", "Reserves", "Constrained-on (est.)", "% from arbitrage", "Revenue per MW (annualised)"];
   $("#cmpTable").innerHTML = `<thead><tr>${H.map((h, i) => `<th class="${i < 2 ? "l" : ""}">${h}</th>`).join("")}</tr></thead><tbody>` + sel().map((b) => {
     const r = rows.filter((x) => x.bess === b.id); const t = sum(r);
     if (!r.length) return `<tr><td>${swatch(b.id)} ${b.name}</td><td colspan="${H.length - 1}" class="l muted">no data in this period</td></tr>`;
     return `<tr class="click" data-b="${b.id}"><td>${swatch(b.id)} ${b.name}${b.auto ? '<span class="badge">auto-detected</span>' : ""}</td><td class="l">${fmtN(b.power_mw)} MW / ${fmtN(b.energy_mwh)} MWh</td>
-      <td><b>${fmt$(t.total_rev)}</b></td><td>${fmt$(t.arbitrage_rev)}</td><td>${fmt$(t.reserve_rev)}</td>
+      <td><b>${fmt$(t.total_rev)}</b></td><td>${fmt$(t.arbitrage_rev)}</td><td>${fmt$(t.reserve_rev)}</td><td>${fmt$(t.con_total)}</td>
       <td>${t.total_rev > 0 ? fmtN((100 * t.arbitrage_rev) / t.total_rev) + "%" : "–"}</td><td>${fmt$(perMWyr(t.total_rev, r.filter(active).length * b.power_mw))}/MW-yr</td></tr>`;
   }).join("") + "</tbody>";
 }
@@ -287,6 +289,7 @@ function battery() {
     ["Total revenue", fmt$(t.total_rev), `${fmt$(perMWyr(t.total_rev, rows.filter(active).length * b.power_mw))} per MW per year (annualised)`],
     ["From arbitrage", fmt$(t.arbitrage_rev), t.total_rev > 0 ? `${fmtN((100 * t.arbitrage_rev) / t.total_rev)}% of total` : ""],
     ["From reserves", fmt$(t.reserve_rev), `FIR ${fmt$(t.fir_rev)} · SIR ${fmt$(t.sir_rev)}`],
+    ["Constrained-on (est.)", fmt$(t.con_total), `energy ${fmt$(t.con_energy)} · charging ${fmt$(t.con_charge)} · reserves ${fmt$(t.con_reserve)}`],
     ["Sell vs buy price", `$${fmtN(t.sell)} / $${fmtN(t.buy)}`, `spread $${fmtN(t.sell - t.buy)}/MWh`],
   ].map(([k, v, d]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`).join("");
 
@@ -295,6 +298,7 @@ function battery() {
   Plotly.react("bMonthChart", [
     { type: "bar", name: "Arbitrage", x: months.map(monthLabel), y: m("arbitrage_rev"), marker: { color: css("--arb") }, hovertemplate: "%{y:$,.0f}<extra>Arbitrage</extra>" },
     { type: "bar", name: "Reserves", x: months.map(monthLabel), y: m("reserve_rev"), marker: { color: css("--res") }, hovertemplate: "%{y:$,.0f}<extra>Reserves</extra>" },
+    { type: "bar", name: "Constrained-on (est.)", x: months.map(monthLabel), y: m("con_total"), marker: { color: css("--con"), pattern: { shape: "/", fgcolor: css("--arb"), size: 5, solidity: 0.25 } }, hovertemplate: "%{y:$,.0f}<extra>Constrained-on (est.)</extra>" },
   ], layout({ barmode: "relative", hovermode: "x unified", xaxis: { type: "category" }, yaxis: { ...money, title: { text: "revenue" } } }), cfg);
 
   const nAct = rows.filter(active).length || 1;
@@ -396,10 +400,10 @@ async function dayView() {
       ${tipLine(tint(c, 0.4), "Bought (charge)", `${fmtN(r.charge_mw, 1)} MW · ${fmtN(r.charge_mw / 2, 1)} MWh`)}
       ${tipLine(css("--fir"), "FIR held", `${fmtN(r.fir_mw, 1)} MW @ $${fmtN(r.fir_price, 2)}`)}
       ${tipLine(css("--sir"), "SIR held", `${fmtN(r.sir_mw, 1)} MW @ $${fmtN(r.sir_price, 2)}`)}${il}
-      ${tipLine("", "Arbitrage", fmt$(r.arbitrage_rev))}${tipLine("", "Reserves", fmt$(r.fir_rev + r.sir_rev))}
+      ${tipLine("", "Arbitrage", fmt$(r.arbitrage_rev))}${tipLine("", "Reserves", fmt$(r.fir_rev + r.sir_rev))}${r.con_total ? tipLine("", "Constrained-on (est.)", fmt$(r.con_total)) : ""}
       <hr><div class="lbl">Whole day</div>
       ${tipLine("", "Sold / bought", `${fmtN(T.discharge_mwh)} / ${fmtN(T.charge_mwh)} MWh`)}
-      ${tipLine("", "Arbitrage", fmt$(T.arbitrage_rev))}${tipLine("", "Reserves (FIR / SIR)", `${fmt$(T.reserve_rev)} (${fmt$(T.fir_rev)} / ${fmt$(T.sir_rev)})`)}
+      ${tipLine("", "Arbitrage", fmt$(T.arbitrage_rev))}${tipLine("", "Reserves (FIR / SIR)", `${fmt$(T.reserve_rev)} (${fmt$(T.fir_rev)} / ${fmt$(T.sir_rev)})`)}${tipLine("", "Constrained-on (est.)", fmt$(T.con_total))}
       ${tipLine("", "<b>Total revenue</b>", `<b>${fmt$(T.total_rev)}</b>`)}`;
     placeTip(ev);
   });
@@ -432,11 +436,11 @@ function weekView() {
       ${tipLine(c, "Sold (discharge)", `${fmtN(d.discharge_mwh, 1)} MWh @ $${fmtN(d.sell)}`)}
       ${tipLine(tint(c, 0.4), "Bought (charge)", `${fmtN(d.charge_mwh, 1)} MWh @ $${fmtN(d.buy)}`)}
       ${tipLine(css("--fir"), "FIR held", `${fmtN(d.fir_mwh)} MWh`)}${tipLine(css("--sir"), "SIR held", `${fmtN(d.sir_mwh)} MWh`)}
-      ${tipLine("", "Arbitrage", fmt$(d.arbitrage_rev))}${tipLine("", "Reserves (FIR / SIR)", `${fmt$(d.reserve_rev)} (${fmt$(d.fir_rev)} / ${fmt$(d.sir_rev)})`)}
+      ${tipLine("", "Arbitrage", fmt$(d.arbitrage_rev))}${tipLine("", "Reserves (FIR / SIR)", `${fmt$(d.reserve_rev)} (${fmt$(d.fir_rev)} / ${fmt$(d.sir_rev)})`)}${tipLine("", "Constrained-on (est.)", fmt$(d.con_total))}
       ${tipLine("", "<b>Day total</b>", `<b>${fmt$(d.total_rev)}</b>`)}
       <hr><div class="lbl">Whole week</div>
       ${tipLine("", "Sold / bought", `${fmtN(W.discharge_mwh)} / ${fmtN(W.charge_mwh)} MWh`)}
-      ${tipLine("", "Arbitrage", fmt$(W.arbitrage_rev))}${tipLine("", "Reserves (FIR / SIR)", `${fmt$(W.reserve_rev)} (${fmt$(W.fir_rev)} / ${fmt$(W.sir_rev)})`)}
+      ${tipLine("", "Arbitrage", fmt$(W.arbitrage_rev))}${tipLine("", "Reserves (FIR / SIR)", `${fmt$(W.reserve_rev)} (${fmt$(W.fir_rev)} / ${fmt$(W.sir_rev)})`)}${tipLine("", "Constrained-on (est.)", fmt$(W.con_total))}
       ${tipLine("", "<b>Week total</b>", `<b>${fmt$(W.total_rev)}</b>`)}<div class="muted" style="margin-top:4px">Click to open this day</div>`;
     placeTip(ev);
   });

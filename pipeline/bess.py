@@ -182,6 +182,7 @@ def daily_rollup(tp: pd.DataFrame, registry: list[dict]) -> pd.DataFrame:
     if tp.empty:
         return tp
     s = ["discharge_mwh", "charge_mwh", "discharge_rev", "charge_cost", "arbitrage_rev", "fir_rev", "sir_rev"]
+    s += [c for c in ("con_energy", "con_reserve", "con_charge", "con_total", "oom_mwh") if c in tp]
     g = tp.groupby(["date", "bess"])
     out = g[s].sum()
     out["fir_mwh"] = g["fir_mw"].sum() * TP_HOURS      # MW-hours of reserve cleared
@@ -194,5 +195,8 @@ def daily_rollup(tp: pd.DataFrame, registry: list[dict]) -> pd.DataFrame:
     out["tps_charging"] = g["charge_mw"].apply(lambda v: int((v > 0.5).sum()))
     out = out.reset_index()
     out["reserve_rev"] = out["fir_rev"] + out["sir_rev"]
-    out["total_rev"] = out["arbitrage_rev"] + out["reserve_rev"]
+    if "con_total" not in out:
+        out["con_total"] = 0.0
+    # constrained-on compensation is an estimate (see pipeline/constrained.py) but it is money the battery is paid
+    out["total_rev"] = out["arbitrage_rev"] + out["reserve_rev"] + out["con_total"]
     return out

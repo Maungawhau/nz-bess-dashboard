@@ -2,7 +2,7 @@
 
 This dashboard shows how New Zealand's grid-scale batteries are dispatched and what they earn. It is built automatically every night from the Electricity Authority's public EMI datasets, with no API key needed.
 
-- **Revenue** per battery and in total: energy arbitrage plus FIR and SIR reserves, viewable by day, week, month or year
+- **Revenue** per battery and in total: energy arbitrage, FIR and SIR reserves, and estimated constrained-on compensation, viewable by day, week, month or year
 - **Volumes and prices**: MWh charged and discharged, average buy and sell prices, spread, cycles and round-trip efficiency
 - **When they make money**: a daily revenue calendar, revenue by hour of day, and the best 10 days for arbitrage and for reserves
 - **What was going on**: every half-hour is tagged with Transpower system events (low residual CANs, HVDC outages, trips and frequency excursions) and with North/South Island price separation. The tags show up as bands on the Day view, in the best-days tables, and in a "revenue earned during events" table. They show what coincided, not what caused it.
@@ -15,6 +15,7 @@ This dashboard shows how New Zealand's grid-scale batteries are dispatched and w
 GitHub Actions (02:30 NZT nightly)
    └─ pipeline/build.py   downloads yesterday's EMI files, re-does the last 4 days (interim → final prices)
         ├─ pipeline/bess.py          discharge / charge / reserves / revenue per battery per half-hour
+        ├─ pipeline/constrained.py   estimated constrained-on compensation (offers, bids, 5-min dispatch vs final price)
         ├─ pipeline/events.py        Transpower CAN + Excursion notices (PDFs, cached in data/events/) and NI/SI prices
         └─ pipeline/displacement.py  (phase 2, off) merit-order shift on the offer stack
    └─ commits data/processed/ (half-hourly history) and docs/data/ (dashboard JSON)
@@ -27,7 +28,8 @@ GitHub Pages serves docs/ → the dashboard
 | DispatchAndPricing/FinalEnergyPrices | Node price for each half-hour |
 | DispatchAndPricing/FinalReservePrices | FIR/SIR price for each island |
 | DispatchAndPricing/NodalPricesAndVolumes | Charging (dispatched load on the offtake unit) |
-| BidsAndOffers/Offers | Offer stack for the displacement analysis |
+| BidsAndOffers/Offers | Battery energy and reserve offers (last offer per half-hour) for constrained-on |
+| BidsAndOffers/Bids | Battery charging bids for constrained-on |
 | Generation/GenerationFleet/Existing | Fuel tags and automatic detection of new batteries |
 | Transpower Customer Advice Notices and Excursion Notices (transpower.co.nz) | Low residual windows, HVDC outages and reduced capability, trips and frequency excursions |
 
@@ -60,7 +62,8 @@ EMI_LOCAL_DIR=tests/fixtures BESS_CONFIG=tests/bess_test.yaml python -m pipeline
 
 ## Caveats
 
-- **Gross spot value, not profit.** Hedges, frequency keeping, constrained-on payments, transmission and reserve cost allocation, and losses are excluded.
+- **Gross spot value, not profit.** Hedges, frequency keeping, constrained-off payments, transmission and reserve cost allocation, and losses are excluded.
+- **Constrained-on is an estimate.** It is rebuilt from public offers, bids and 5-minute dispatch, using Code clauses 13.202–13.204 and the last offer or bid in each half-hour. The clearing manager caps quantities with metered volumes, and excludes frequency-keeping and ramp-down cases, which aren't modelled here. EMI's official constrained-on dataset stopped in February 2022, so there is nothing to validate against. Switch it off with `run_constrained_on: false`.
 - **Charging.** Each battery has an injection unit and an offtake unit in EMI (e.g. Ruakākā RUK0/RUK99), and charging is the dispatched load on the offtake unit. The EA's decision moves batteries to a single bid/offer form from 31 March 2028; when that happens the unit mapping will need updating.
 - **Displacement is parked.** A merit-order shift ignores transmission constraints, the HVDC link, energy/reserve co-optimisation and unit commitment, so it isn't shown. To rebuild the dashboard files from saved data without downloading anything, run `python -m pipeline.build --publish-only`, or start the nightly workflow with *publish_only* ticked.
 

@@ -19,6 +19,19 @@ from . import bess as B
 from . import displacement as D
 from . import emi
 from . import events as E
+from . import constrained as C
+
+CON_COLS = ["con_energy", "con_reserve", "con_charge", "con_total", "oom_mwh"]
+
+
+def _with_con(tp: pd.DataFrame) -> pd.DataFrame:
+    """Half-hourly history saved before constrained-on was added has no con_* columns: treat as 0."""
+    if tp.empty:
+        return tp
+    tp = tp.copy()
+    for c in CON_COLS:
+        tp[c] = tp[c].fillna(0) if c in tp else 0.0
+    return tp
 
 PROC = "data/processed"
 OUT = "docs/data"
@@ -135,6 +148,12 @@ def run(start=None, end=None, skip_displacement=False, publish_only=False):
             warnings += w
             if t.empty:
                 continue
+            if settings.get("run_constrained_on", True):
+                con, cw = C.compute_day(d, registry, B.energy_prices(d), B.reserve_prices(d))
+                warnings += cw
+                if not con.empty:
+                    t = t.merge(con.drop(columns="date"), on=["bess", "tp"], how="left")
+            t = _with_con(t)
             new_tp.append(t)
             done_days.append(d)
             if {("energy_prices", d), ("reserve_prices", d)} & emi.INTERIM_USED:
@@ -205,27 +224,29 @@ def _jsonable(df):
 
 
 def publish(tp, disp, registry, settings, warnings, market=None, events=None):
+    tp = _with_con(tp)
     market = market if market is not None else pd.DataFrame()
     events = events or []
     os.makedirs(OUT, exist_ok=True)
     daily = B.daily_rollup(tp, registry) if not tp.empty else pd.DataFrame()
 
     # revenue by hour of day, per battery per date (compact columnar) - "when in the day is money made"
-    tod = {"cols": ["date", "bess", "hour", "arb", "res"], "rows": []}
+    tod = {"cols": ["date", "bess", "hour", "arb", "res", "con"], "rows": []}
     if not tp.empty:
         h = tp.assign(hour=((tp["tp"] - 1) // 2).clip(upper=23), res=tp["fir_rev"] + tp["sir_rev"])
-        h = h.groupby(["date", "bess", "hour"])[["arbitrage_rev", "res"]].sum().reset_index()
-        h = h[(h["arbitrage_rev"].abs() > 0.5) | (h["res"].abs() > 0.5)]
+        h = h.groupby(["date", "bess", "hour"])[["arbitrage_rev", "res", "con_total"]].sum().reset_index()
+        h = h[(h["arbitrage_rev"].abs() > 0.5) | (h["res"].abs() > 0.5) | (h["con_total"].abs() > 0.5)]
         h["date"] = h["date"].astype(str)
-        h[["arbitrage_rev", "res"]] = h[["arbitrage_rev", "res"]].round(0)
-        tod["rows"] = h[["date", "bess", "hour", "arbitrage_rev", "res"]].values.tolist()
+        h[["arbitrage_rev", "res", "con_total"]] = h[["arbitrage_rev", "res", "con_total"]].round(0)
+        tod["rows"] = h[["date", "bess", "hour", "arbitrage_rev", "res", "con_total"]].values.tolist()
 
     # half-hourly detail for the day view: one compact columnar file per month, loaded on demand
     months = []
     if not tp.empty:
         os.makedirs(f"{OUT}/tp", exist_ok=True)
         cols = ["date", "tp", "bess", "discharge_mw", "charge_mw", "fir_mw", "sir_mw", "fir_il_mw", "sir_il_mw",
-                "price", "fir_price", "sir_price", "arbitrage_rev", "fir_rev", "sir_rev"]
+                "price", "fir_price", "sir_price", "arbitrage_rev", "fir_rev", "sir_rev",
+                "con_energy", "con_reserve", "con_charge", "con_total"]
         x = tp.reindex(columns=cols).copy()
         x["date"] = x["date"].astype(str)
         x["_m"] = x["date"].str[:7]
@@ -238,7 +259,7 @@ def publish(tp, disp, registry, settings, warnings, market=None, events=None):
             months.append(m)
 
     # ---- system events: notices, island prices, and revenue earned during tagged half-hours ----
-    ev_out = {"events": events, "days": {}, "tagrev": {"cols": ["date", "bess", "tag", "arb", "res"], "rows": []}}
+    ev_out = {"events": events, "days": {}, "tagrev": {"cols": ["date", "bess", "tag", "arb", "res", "con"], "rows": []}}
     if not tp.empty:
         tags = E.tag_frame(tp[["date", "tp"]], events, market, settings)
         x = tp.assign(date=tp["date"].astype(str), res=tp["fir_rev"] + tp["sir_rev"]).merge(tags, on=["date", "tp"], how="left")
@@ -247,8 +268,8 @@ def publish(tp, disp, registry, settings, warnings, market=None, events=None):
         x["none"] = ~(x["lrs"] | x["hvdc"] | x["event"] | x["sep"])
         rows = []
         for tag in ("lrs", "hvdc", "event", "sep", "none"):
-            g = x[x[tag]].groupby(["date", "bess"])[["arbitrage_rev", "res"]].sum().round(0).reset_index()
-            rows += [[r.date, r.bess, tag, r.arbitrage_rev, r.res] for r in g.itertuples()]
+            g = x[x[tag]].groupby(["date", "bess"])[["arbitrage_rev", "res", "con_total"]].sum().round(0).reset_index()
+            rows += [[r.date, r.bess, tag, r.arbitrage_rev, r.res, r.con_total] for r in g.itertuples()]
         ev_out["tagrev"]["rows"] = rows
         # per-day summary of island separation
         if not market.empty:
