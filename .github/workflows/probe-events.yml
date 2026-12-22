@@ -10,4 +10,4 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install requests pypdf pandas pyyaml
-      - run: python tools/probe_constrained.py
+      - run: python tools/probe_renewables.py
