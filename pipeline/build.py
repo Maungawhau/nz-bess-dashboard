@@ -159,7 +159,7 @@ def run(start=None, end=None, skip_displacement=False, publish_only=False):
     skip_displacement = skip_displacement or not settings.get("run_displacement", False)
     if publish_only:   # rebuild dashboard files from the saved half-hourly history, no downloads
         publish(_read_parts("tp"), pd.DataFrame(), registry, settings, [], _read_parts("market"), _events(settings, [], refresh=False))
-        _publish_ren(settings, [], _read_parts("market"), check_genmd=False)
+        _publish_ren(settings, [], _read_parts("market"))
         return
     warnings: list[str] = []
     fleet = load_fleet()

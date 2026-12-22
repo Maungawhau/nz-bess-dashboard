@@ -267,7 +267,7 @@ def genmd_check(ren: pd.DataFrame, fleet: pd.DataFrame, warnings: list) -> dict:
     st_poc = fleet.groupby("station")["poc"].apply(set).to_dict()
     fuel_of = fleet.groupby("station")["fuel"].first().to_dict()
     for m in months:
-        if m in res:
+        if res.get(m, {}).get("version") == 2:
             continue
         stamp = m.replace("-", "")
         f = [n for n in names if n.rsplit("/", 1)[-1].startswith(stamp) and n.lower().endswith(".csv")]
@@ -284,11 +284,11 @@ def genmd_check(ren: pd.DataFrame, fleet: pd.DataFrame, warnings: list) -> dict:
             raw["_d"] = emi.parse_dates(raw[dc])
             raw = raw[raw["_d"].isin(days_have)]
             raw["_mwh"] = raw[tps].apply(pd.to_numeric, errors="coerce").sum(axis=1) / 1000.0
-            raw["_fuel"] = raw[fc].astype(str).str.upper().map(FUEL).fillna("other")
+            raw["_fuel"] = raw[fc].astype(str).str.strip().str.upper().str[:3].map(FUEL).fillna("other")   # "Hydro"/"HYD" etc.
             raw["_poc"] = raw[pc].astype(str).str.upper()
             sub = hh[hh["date"].isin(days_have)].assign(mwh=lambda x: x["mw"] * TP_H)
             sub["fuel"] = sub["station"].map(fuel_of).fillna("other")
-            entry = {"days": len(days_have)}
+            entry = {"days": len(days_have), "version": 2}
             for fuel in ("wind", "solar", "geothermal", "hydro"):
                 pocs = set().union(*[st_poc[s] for s in st_poc if fuel_of.get(s) == fuel]) if st_poc else set()
                 metered = raw[(raw["_fuel"] == fuel) & raw["_poc"].isin(pocs)]["_mwh"].sum()
@@ -355,6 +355,12 @@ def publish(ren: pd.DataFrame, market: pd.DataFrame, settings: dict, smeta: dict
     last = max(ren["date"])
     cap_last = caps.sort_values("date").groupby("station")["cap"].last()
     first_seen = hh[hh["mw"] > 0.5].groupby("station")["date"].min()
+    # EMI's plant list often has no commissioning date for brand-new farms: count their capacity from first output
+    undated = {k for k, v in smeta.items() if not v.get("commissioned")}
+    fs = caps["station"].map(first_seen)
+    pre = caps["station"].isin(undated) & (fs.isna() | (caps["date"] < fs))
+    caps.loc[pre, "cap"] = np.nan
+    cap_last = caps.sort_values("date").groupby("station")["cap"].last()
     stations = []
     for s in sorted(set(hh["station"]) | set(caps["station"])):
         m = smeta.get(s, {"name": s.replace("unit-", "").upper(), "fuel": "other", "operator": "", "commissioned": None, "units": []})
@@ -450,8 +456,11 @@ def publish(ren: pd.DataFrame, market: pd.DataFrame, settings: dict, smeta: dict
     s0 = pd.Timestamp(settings["start_date"]).date()
     have = set(ren["date"])
     missing = [str(s0 + timedelta(days=i)) for i in range((last - s0).days + 1) if s0 + timedelta(days=i) not in have]
-    new = [{"id": x["id"], "name": x["name"], "fuel": x["fuel"], "first_seen": x["first_seen"], "mw": x["mw"]}
-           for x in stations if x["first_seen"] and x["first_seen"] > str(s0 + timedelta(days=7))]
+    # new = commissioned during (or just before) the history; peakers that simply hadn't run yet are not new
+    cutoff = str(s0 - timedelta(days=60))
+    new = [{"id": x["id"], "name": x["name"], "fuel": x["fuel"], "first_seen": x["first_seen"], "mw": x["mw"], "commissioned": x["commissioned"]}
+           for x in stations if x["first_seen"] and ((x["commissioned"] or "") >= cutoff
+                                                     or (not x["commissioned"] and x["first_seen"] > str(s0 + timedelta(days=60))))]
     quality = {"first": str(min(have)), "last": str(last), "days": len(have), "missing": missing,
                "unmapped": sorted({w for w in warnings if "not in EMI's plant list" in w})[:30],
                "new_stations": sorted(new, key=lambda x: x["first_seen"]), "genmd": genmd or {},

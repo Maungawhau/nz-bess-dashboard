@@ -325,7 +325,8 @@ function gwapChart(series) {
       hovertemplate: "<b>%{x}</b><br>GWAP $%{y:,.0f}/MWh · capture %{customdata[0]:.0%}<extra></extra>" },
     { type: "bar", name: "TWAP", x, y: rows.map((r) => r.m.twap), marker: { color: css("--res") },
       hovertemplate: "<b>%{x}</b><br>TWAP $%{y:,.0f}/MWh<extra></extra>" },
-  ], { barmode: "group", yaxis: { tickprefix: "$", title: { text: "$/MWh" } }, xaxis: { tickangle: rows.length > 6 ? -35 : 0 } });
+  ], { barmode: "group", yaxis: { tickprefix: "$", title: { text: "$/MWh" } }, xaxis: { tickangle: rows.length > 6 ? -40 : 0 },
+       legend: { orientation: "h", y: 1.12, x: 0 }, margin: { l: 64, r: 16, t: 30, b: rows.length > 6 ? 130 : 40 } });
 }
 
 function monthly(rows) {   // month -> metrics
