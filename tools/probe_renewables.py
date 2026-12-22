@@ -18,7 +18,17 @@ for p in ["Datasets/", "Datasets/Wholesale/", "Datasets/Wholesale/Generation/", 
     except Exception as e:
         print("##", p, "ERR", e)
 
-f = emi.latest_file("fleet"); print("\n## fleet file", f)
+for pre in ["Datasets/Wholesale/Generation/GenerationFleet/Existing/", "Datasets/Wholesale/MappingsAndGeospatial/",
+            "Datasets/Environment/HydrologicalModellingDataset/", "Datasets/Wholesale/Generation/GenerationFleet/Proposed/"]:
+    n = emi.list_blobs(pre); print("\n## files", pre, len(n)); print("\n".join(n[:60]))
+for pre in ["Datasets/Environment/HydrologicalModellingDataset/"]:
+    n = [x for x in emi.list_blobs(pre) if x.lower().endswith(".csv")]
+    for x in n[:6]:
+        try:
+            t = emi.read_csv(x, nrows=4); print("\n###", x, list(t.columns)); print(t.to_string()[:1500])
+        except Exception as e: print(x, e)
+ex = [x for x in emi.list_blobs("Datasets/Wholesale/Generation/GenerationFleet/Existing/") if x.lower().endswith(".csv")]
+f = sorted(ex)[-1]; print("\n## fleet file", f)
 fl = emi.read_csv(f)
 print(list(fl.columns)); print(len(fl))
 for c in fl.columns:
