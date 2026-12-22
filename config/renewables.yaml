@@ -1,0 +1,17 @@
+# Renewables page settings. Every wind, solar, geothermal and hydro unit is found automatically from EMI's
+# dispatched-plant list (DispatchedGenerationPlant.csv) - nothing needs adding here when a new farm starts.
+settings:
+  max_new_days_per_run: 400   # back-fill limit per run
+  lull_cf: 0.10               # wind lull = fleet capacity factor below this ...
+  lull_hours: 6               # ... for at least this many hours
+  geo_outage_cf: 0.6          # geothermal outage/derate = day below 60% of the station's normal output
+  rolling_days: 30            # window for the hydro/thermal response chart
+
+# Optional fixes, keyed "POC/UNIT": use when a unit is missing from EMI's plant list or carries the wrong data.
+# Fields: name, fuel (wind|solar|geothermal|hydro|gas|coal|diesel|battery|other), mw, commissioned, station
+overrides: {}
+#  ABC0331/XYZ0:
+#    name: Example Solar Farm
+#    fuel: solar
+#    mw: 120
+#    commissioned: 2026-09-01

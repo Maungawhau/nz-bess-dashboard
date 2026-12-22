@@ -20,6 +20,7 @@ from . import displacement as D
 from . import emi
 from . import events as E
 from . import constrained as C
+from . import renewables as R
 
 CON_COLS = ["con_energy", "con_reserve", "con_charge", "con_total", "oom_mwh"]
 
@@ -42,6 +43,15 @@ def load_config(path=os.environ.get("BESS_CONFIG", "config/bess.yaml")):
     with open(path) as f:
         cfg = yaml.safe_load(f)
     return cfg["settings"], cfg["bess"]
+
+
+def load_ren_config(path="config/renewables.yaml"):
+    try:
+        with open(path) as f:
+            cfg = yaml.safe_load(f) or {}
+    except FileNotFoundError:
+        cfg = {}
+    return cfg.get("settings", {}) or {}, cfg.get("overrides", {}) or {}
 
 
 def load_fleet():
@@ -76,6 +86,30 @@ def autodetect(fleet, registry, warnings):
         warnings.append(f"New battery auto-detected: {r.get('name', '')} at {r['poc']}/{r['unit']} - add it (with its "
                         f"offtake unit) to config/bess.yaml; until then charging is not counted")
     return registry
+
+
+def _publish_ren(settings, warnings, market, fleet=None, check_genmd=True):
+    """Rebuild the renewables page files from the saved per-day history."""
+    try:
+        settings.setdefault("renewables", load_ren_config()[0])
+        ren = R.read_all()
+        if ren.empty:
+            return
+        if fleet is None:
+            fleet = R.load_fleet(load_ren_config()[1])
+        genmd = R.genmd_check(ren, fleet, warnings) if check_genmd else _json_or(R.GENMD_FILE, {})
+        R.publish(ren, market, settings, R.station_meta(fleet), warnings, genmd)
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        warnings.append(f"Renewables publish failed: {type(e).__name__}: {e}")
+
+
+def _json_or(path, default):
+    try:
+        return json.load(open(path))
+    except (FileNotFoundError, ValueError):
+        return default
 
 
 def _read_parts(name):
@@ -125,11 +159,35 @@ def run(start=None, end=None, skip_displacement=False, publish_only=False):
     skip_displacement = skip_displacement or not settings.get("run_displacement", False)
     if publish_only:   # rebuild dashboard files from the saved half-hourly history, no downloads
         publish(_read_parts("tp"), pd.DataFrame(), registry, settings, [], _read_parts("market"), _events(settings, [], refresh=False))
+        _publish_ren(settings, [], _read_parts("market"), check_genmd=False)
         return
     warnings: list[str] = []
     fleet = load_fleet()
     registry = autodetect(fleet, registry, warnings)
     fmap = D.fuel_map(fleet, settings)
+    settings["renewables"], overrides = load_ren_config()
+    try:
+        rfleet = R.load_fleet(overrides)
+    except Exception as e:
+        rfleet = None
+        warnings.append(f"Renewables: could not read EMI's plant list ({type(e).__name__}: {e})")
+    ren_units = set() if rfleet is None else set(zip(*[rfleet.loc[rfleet["fuel"].isin(["wind", "solar"]), c] for c in ("poc", "unit")]))
+    new_ren, ren_warn = [], []      # renewables warnings go to the renewables page, not the battery page
+
+    def ren_day(d, co):
+        if rfleet is None or co is None:
+            return
+        ep = B.energy_prices(d)
+        if ep is None:
+            return
+        try:
+            fc = R.read_forecast(d, ren_units)
+        except Exception as e:
+            fc = None
+            ren_warn.append(f"{d}: renewables forecast: {type(e).__name__}: {e}")
+        r, w = R.compute_day(d, co, ep, rfleet, settings, fc)
+        ren_warn.extend(w)
+        new_ren.append(r)
 
     tp_all = _read_parts("tp")
     disp_all = _read_parts("displacement")
@@ -154,6 +212,10 @@ def run(start=None, end=None, skip_displacement=False, publish_only=False):
                 if not con.empty:
                     t = t.merge(con.drop(columns="date"), on=["bess", "tp"], how="left")
             t = _with_con(t)
+            try:
+                ren_day(d, co)
+            except Exception as e:
+                ren_warn.append(f"{d}: renewables: {type(e).__name__}: {e}")
             new_tp.append(t)
             done_days.append(d)
             if {("energy_prices", d), ("reserve_prices", d)} & emi.INTERIM_USED:
@@ -189,6 +251,24 @@ def run(start=None, end=None, skip_displacement=False, publish_only=False):
             warnings.append(f"{d}: island prices: {e}")
         finally:
             emi.clear_cache()
+    # renewables for days in the history that don't have them yet (cleared offers + prices + offers)
+    if rfleet is not None:
+        have_ren = R.done_days() | {d for d in done_days}
+        allds = sorted((set(tp_all["date"]) if not tp_all.empty else set()) | set(done_days))
+        todo_r = [d for d in allds if d not in have_ren][: settings["renewables"].get("max_new_days_per_run", 400)]
+        if todo_r:
+            print(f"back-filling renewables for {len(todo_r)} day(s)")
+        for d in todo_r:
+            try:
+                ren_day(d, B.cleared_long(d))
+                print(f"  {d}: renewables ok")
+            except Exception as e:
+                ren_warn.append(f"{d}: renewables: {type(e).__name__}: {e}")
+            finally:
+                emi.clear_cache()
+    if new_ren:
+        R.write_days(pd.concat([x for x in new_ren if not x.empty], ignore_index=True))
+
     new_mkt = [m for m in new_mkt if not m.empty]
     if new_mkt:
         nm = pd.concat(new_mkt, ignore_index=True)
@@ -206,6 +286,7 @@ def run(start=None, end=None, skip_displacement=False, publish_only=False):
         _write_parts("displacement", disp_all[disp_all["date"].isin(done_days)])
 
     publish(tp_all, disp_all, registry, settings, warnings, market, _events(settings, warnings, refresh=True))
+    _publish_ren(settings, ren_warn, market, fleet=rfleet)
 
 
 def _events(settings, warnings, refresh=True):
