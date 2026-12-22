@@ -20,6 +20,12 @@ const fmt$ = (v) => { if (v == null || !isFinite(v)) return "–"; const a = Mat
 const fmtP = (v) => (v == null || !isFinite(v) ? "–" : `$${fmtN(v)}/MWh`);
 const fmtE = (v) => (v == null || !isFinite(v) ? "–" : Math.abs(v) >= 1000 ? `${fmtN(v / 1000, Math.abs(v) >= 1e5 ? 0 : 1)} GWh` : `${fmtN(v)} MWh`);
 const pct = (v, d = 0) => (v == null || !isFinite(v) ? "–" : `${fmtN(v * 100, d)}%`);
+// Capture rate is a ratio: when the time-weighted price is near zero it swings wildly, so flag it
+const LOW_TWAP = 20;
+const lowP = (m) => isFinite(m.twap) && m.twap < LOW_TWAP;
+const gapP = (m) => (isFinite(m.gwap) && isFinite(m.twap) ? `${m.gwap - m.twap < 0 ? "−" : "+"}$${fmtN(Math.abs(m.gwap - m.twap), 1)}/MWh` : "–");
+const capCell = (m, d = 0) => (lowP(m) ? `<span class="flag" title="Average price only $${fmtN(m.twap, 1)}/MWh: the ratio isn't meaningful. GWAP − TWAP = ${gapP(m)}">${pct(m.capture, d)}*</span>` : pct(m.capture, d));
+const LOW_NOTE = `* Average price below $${LOW_TWAP}/MWh: capture rate divides two near-zero prices and can exceed 100% (e.g. when a curtailed farm only runs in the few higher-priced hours). Read the GWAP − TWAP gap in dollars instead.`;
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const prettyDate = (d) => `${+d.slice(8)} ${MON[+d.slice(5, 7) - 1]} ${d.slice(0, 4)}`;
 const monthLabel = (m) => `${MON[+m.slice(5, 7) - 1]} ${m.slice(2, 4)}`;
@@ -239,8 +245,8 @@ function techTable(R, byF, tot) {
     { h: "Technology", f: (r) => `<i class="sw" style="background:${fuelColor(r.f)}"></i> ${FL[r.f]}` },
     { h: "Installed", f: (r) => `${fmtN(r.mw)} MW` }, { h: "Output", f: (r) => fmtE(r.mwh) }, { h: "Share", f: (r) => pct(r.share, 1) },
     { h: "Capacity factor", f: (r) => pct(r.cf) }, { h: "GWAP", f: (r) => fmtP(r.gwap) }, { h: "TWAP", f: (r) => fmtP(r.twap) },
-    { h: "Capture rate", f: (r) => pct(r.capture) }, { h: "Spot revenue", f: (r) => fmt$(r.rev) },
-  ], rows);
+    { h: "Capture rate", f: (r) => capCell(r) }, { h: "GWAP − TWAP", f: (r) => gapP(r) }, { h: "Spot revenue", f: (r) => fmt$(r.rev) },
+  ], rows) + (rows.some(lowP) ? `<div class="note">${LOW_NOTE}</div>` : "");
 }
 
 function quality() {
@@ -270,7 +276,8 @@ async function techTab(f) {
     ["Capacity factor", pct(m.cf, 1), "output ÷ (installed MW × hours)"],
     ["GWAP", fmtP(m.gwap), "generation-weighted price"],
     ["TWAP", fmtP(m.twap), "time-weighted price at the same nodes"],
-    ["Capture rate", pct(m.capture, 1), isVar ? `shape discount ${pct(1 - m.capture, 1)}` : "geothermal is the flat benchmark"],
+    ["Capture rate", capCell(m, 1), lowP(m) ? `prices near zero - ratio unreliable; GWAP − TWAP ${gapP(m)}`
+      : isVar ? `shape discount ${pct(1 - m.capture, 1)} · GWAP − TWAP ${gapP(m)}` : "geothermal is the flat benchmark"],
     ["Spot revenue", fmt$(m.rev), "cleared MW × node price"],
     isVar ? ["Curtailed (est.)", fmtE(m.cur), isFinite(m.curPct) ? `${pct(m.curPct, 1)} of offered potential` : "no offer forecasts"]
           : ["Output lost to outages", fmtE(lost), `days below ${pct(D.meta.settings.geo_outage_cf || 0.6)} of normal`],
@@ -337,8 +344,10 @@ function capChart(f, series) {
   const show = S.view === "asset" ? series.filter((s) => s.color !== css("--s-other")) : series;
   const tr = show.map((s) => { const mm = monthly(D.R.filter(s.test)), ks = Object.keys(mm);
     return { type: "scatter", mode: "lines+markers", name: s.label, x: ks.map(monthLabel), y: ks.map((k) => mm[k].capture),
-      line: { color: s.color, width: 2 }, marker: { size: 8, color: s.color, line: { color: css("--surface-1"), width: 2 } },
-      hovertemplate: `<b>${esc(s.label)}</b> %{x}<br>capture %{y:.0%}<extra></extra>` }; });
+      line: { color: s.color, width: 2 },
+      marker: { size: 8, color: ks.map((k) => (lowP(mm[k]) ? css("--surface-1") : s.color)), line: { color: s.color, width: 2 } },
+      customdata: ks.map((k) => [mm[k].gwap, mm[k].twap, lowP(mm[k]) ? "<br><i>Prices near zero: ratio not meaningful</i>" : ""]),
+      hovertemplate: `<b>${esc(s.label)}</b> %{x}<br>capture %{y:.0%}<br>GWAP $%{customdata[0]:,.1f} · TWAP $%{customdata[1]:,.1f}/MWh%{customdata[2]}<extra></extra>` }; });
   if (f !== "geothermal") {
     const mm = monthly(D.R.filter((r) => st(r.st).fuel === "geothermal")), ks = Object.keys(mm);
     tr.push({ type: "scatter", mode: "lines", name: "Geothermal (benchmark)", x: ks.map(monthLabel), y: ks.map((k) => mm[k].capture),
@@ -346,6 +355,7 @@ function capChart(f, series) {
   }
   plot("g-cap", tr, { yaxis: { tickformat: ".1%", title: { text: "Capture rate" } }, xaxis: { type: "category" } });
   if (S.view === "asset" && show.length < series.length) $("#c-cap .muted").textContent += ` Showing the ${show.length} largest selected farms.`;
+  $("#c-cap .muted").textContent += ` Hollow markers: months when the average price was below $${LOW_TWAP}/MWh, so the ratio isn't meaningful (hover for the prices).`;
 }
 
 async function corrChart(f) {
@@ -455,10 +465,11 @@ function farmTable(f, series) {
   const cols = [{ h: S.view === "asset" ? "Farm" : "Group", f: (r) => `<i class="sw" style="background:${r.s.color}"></i> ${esc(r.s.label)}` }];
   if (S.view === "asset") cols.push({ h: "Island", f: (r) => st(r._k).island }, { h: "Operator", l: true, f: (r) => esc(r.op || "") });
   cols.push({ h: "Installed", f: (r) => `${fmtN(r.mw)} MW` }, { h: "Output", f: (r) => fmtE(r.mwh) }, { h: "CF", f: (r) => pct(r.cf) },
-    { h: "GWAP", f: (r) => fmtP(r.gwap) }, { h: "TWAP", f: (r) => fmtP(r.twap) }, { h: "Capture", f: (r) => pct(r.capture) }, { h: "Revenue", f: (r) => fmt$(r.rev) });
+    { h: "GWAP", f: (r) => fmtP(r.gwap) }, { h: "TWAP", f: (r) => fmtP(r.twap) }, { h: "Capture", f: (r) => capCell(r) },
+    { h: "GWAP − TWAP", f: (r) => gapP(r) }, { h: "Revenue", f: (r) => fmt$(r.rev) });
   if (isVar) cols.push({ h: "Curtailed (est.)", f: (r) => (r.pot > 0 ? `${fmtE(r.cur)} (${pct(r.curPct, 1)})` : "–") });
   if (S.view === "asset") cols.push({ h: "First output", f: (r) => (r.first && r.first > D.meta.first_date ? prettyDate(r.first) : "before history") });
-  const el = $("#t-farm"); el.innerHTML = table(cols, rows, { click: true });
+  const el = $("#t-farm"); el.innerHTML = table(cols, rows, { click: true }) + (rows.some(lowP) ? `<div class="note">${LOW_NOTE}</div>` : "");
   el.onclick = (e) => { const tr = e.target.closest("tr[data-k]"); if (!tr) return; S.dayKey[f] = tr.dataset.k; dayCard(f, series);
     $("#c-day").scrollIntoView({ behavior: "smooth", block: "start" }); };
 }
@@ -607,7 +618,7 @@ function notes() {
     <li><b>Installed capacity</b>: nameplate MW from EMI's dispatched-plant list, counted from the commissioning date (or the first day a unit generates, if earlier). A unit split across two connection points counts once.</li>
     <li><b>Capacity factor</b>: output ÷ (installed MW × hours).</li>
     <li><b>GWAP</b>: Σ (MWh × node price) ÷ Σ MWh. <b>TWAP</b>: the plain average of every half-hour's price at the station's node(s), whether or not it ran. For groups of stations, TWAP is weighted by capacity.</li>
-    <li><b>Capture rate</b> = GWAP ÷ TWAP; <b>shape discount</b> = 1 − capture rate. Geothermal runs flat, so it sits near 100% and is the benchmark.</li>
+    <li><b>Capture rate</b> = GWAP ÷ TWAP; <b>shape discount</b> = 1 − capture rate. Geothermal runs flat, so it sits near 100% and is the benchmark. When the average price is very low (below $${LOW_TWAP}/MWh, as in the South Island in December 2026), the ratio divides two near-zero numbers and can exceed 100%: a heavily curtailed farm that only runs in the few higher-priced half-hours shows, say, $11 against $5 = 214%. Those figures are marked * (hollow markers on the chart). Use the GWAP − TWAP gap in dollars instead.</li>
     <li><b>Aggregates</b> (national, by island, by technology) add up the half-hourly MWh and revenue first. They never average farms.</li>
     <li><b>Curtailment (estimate)</b>: wind and solar offers carry a "forecast of generation potential". Curtailed MWh = Σ max(0, potential − cleared) × 0.5 h, using the last offer for each half-hour. It includes both grid-driven and self-curtailment (for example, offering less when prices go negative), and relies on the generator's own forecast.</li>
     <li><b>Correlations</b>: half-hourly correlations come from monthly statistics combined exactly, so they cover whole months. The daily basis uses exactly the days selected. A farm counts as zero before it starts.</li>
