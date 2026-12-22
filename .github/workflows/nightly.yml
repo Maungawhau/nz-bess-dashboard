@@ -7,6 +7,9 @@ on:
     - cron: "30 13 * * *"
     # second pass at 18:00 NZDT (17:00 NZST) to pick up EMI files published late in the day
     - cron: "0 5 * * *"
+    # extra passes: GitHub often delays or skips scheduled runs, and a run with nothing new is cheap
+    - cron: "15 17 * * *"   # 06:15 NZDT
+    - cron: "15 21 * * *"   # 10:15 NZDT
   workflow_dispatch:
     inputs:
       from:
