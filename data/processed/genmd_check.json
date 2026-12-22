@@ -1,0 +1,255 @@
+{
+ "2026-01": {
+  "days": 31,
+  "geothermal": {
+   "dispatched": 831673.0,
+   "metered": 833152.0,
+   "ratio": 0.9982
+  },
+  "hydro": {
+   "dispatched": 1948683.0,
+   "metered": 0.0,
+   "ratio": null
+  },
+  "solar": {
+   "dispatched": 46532.0,
+   "metered": 8830.0,
+   "ratio": 5.2694
+  },
+  "wind": {
+   "dispatched": 341385.0,
+   "metered": 0.0,
+   "ratio": null
+  }
+ },
+ "2026-02": {
+  "days": 28,
+  "geothermal": {
+   "dispatched": 789806.0,
+   "metered": 792294.0,
+   "ratio": 0.9969
+  },
+  "hydro": {
+   "dispatched": 1798184.0,
+   "metered": 0.0,
+   "ratio": null
+  },
+  "solar": {
+   "dispatched": 42875.0,
+   "metered": 7771.0,
+   "ratio": 5.517
+  },
+  "wind": {
+   "dispatched": 265622.0,
+   "metered": 0.0,
+   "ratio": null
+  }
+ },
+ "2026-03": {
+  "days": 31,
+  "geothermal": {
+   "dispatched": 812294.0,
+   "metered": 815190.0,
+   "ratio": 0.9964
+  },
+  "hydro": {
+   "dispatched": 2022631.0,
+   "metered": 0.0,
+   "ratio": null
+  },
+  "solar": {
+   "dispatched": 40222.0,
+   "metered": 7636.0,
+   "ratio": 5.2672
+  },
+  "wind": {
+   "dispatched": 267405.0,
+   "metered": 0.0,
+   "ratio": null
+  }
+ },
+ "2026-04": {
+  "days": 30,
+  "geothermal": {
+   "dispatched": 847340.0,
+   "metered": 846199.0,
+   "ratio": 1.0013
+  },
+  "hydro": {
+   "dispatched": 1831242.0,
+   "metered": 0.0,
+   "ratio": null
+  },
+  "solar": {
+   "dispatched": 31148.0,
+   "metered": 5525.0,
+   "ratio": 5.6375
+  },
+  "wind": {
+   "dispatched": 321014.0,
+   "metered": 11013.0,
+   "ratio": 29.1496
+  }
+ },
+ "2026-05": {
+  "days": 31,
+  "geothermal": {
+   "dispatched": 872157.0,
+   "metered": 868716.0,
+   "ratio": 1.004
+  },
+  "hydro": {
+   "dispatched": 2157704.0,
+   "metered": 0.0,
+   "ratio": null
+  },
+  "solar": {
+   "dispatched": 27432.0,
+   "metered": 5100.0,
+   "ratio": 5.3789
+  },
+  "wind": {
+   "dispatched": 290505.0,
+   "metered": 20388.0,
+   "ratio": 14.2488
+  }
+ },
+ "2026-06": {
+  "days": 30,
+  "geothermal": {
+   "dispatched": 847729.0,
+   "metered": 849237.0,
+   "ratio": 0.9982
+  },
+  "hydro": {
+   "dispatched": 2166087.0,
+   "metered": 4650.0,
+   "ratio": 465.7852
+  },
+  "solar": {
+   "dispatched": 21465.0,
+   "metered": 3613.0,
+   "ratio": 5.9418
+  },
+  "wind": {
+   "dispatched": 352131.0,
+   "metered": 21072.0,
+   "ratio": 16.7107
+  }
+ },
+ "2026-07": {
+  "days": 31,
+  "geothermal": {
+   "dispatched": 924433.0,
+   "metered": 923999.0,
+   "ratio": 1.0005
+  },
+  "hydro": {
+   "dispatched": 2541694.0,
+   "metered": 29728.0,
+   "ratio": 85.4989
+  },
+  "solar": {
+   "dispatched": 30528.0,
+   "metered": 7255.0,
+   "ratio": 4.2078
+  },
+  "wind": {
+   "dispatched": 355361.0,
+   "metered": 28840.0,
+   "ratio": 12.3217
+  }
+ },
+ "2026-08": {
+  "days": 31,
+  "geothermal": {
+   "dispatched": 919340.0,
+   "metered": 909472.0,
+   "ratio": 1.0109
+  },
+  "hydro": {
+   "dispatched": 2455471.0,
+   "metered": 24880.0,
+   "ratio": 98.6924
+  },
+  "solar": {
+   "dispatched": 48288.0,
+   "metered": 16211.0,
+   "ratio": 2.9787
+  },
+  "wind": {
+   "dispatched": 417755.0,
+   "metered": 45999.0,
+   "ratio": 9.0818
+  }
+ },
+ "2026-09": {
+  "days": 30,
+  "geothermal": {
+   "dispatched": 842743.0,
+   "metered": 844942.0,
+   "ratio": 0.9974
+  },
+  "hydro": {
+   "dispatched": 2161738.0,
+   "metered": 23442.0,
+   "ratio": 92.2181
+  },
+  "solar": {
+   "dispatched": 69137.0,
+   "metered": 15284.0,
+   "ratio": 4.5234
+  },
+  "wind": {
+   "dispatched": 442582.0,
+   "metered": 59111.0,
+   "ratio": 7.4873
+  }
+ },
+ "2026-10": {
+  "days": 31,
+  "geothermal": {
+   "dispatched": 797803.0,
+   "metered": 799658.0,
+   "ratio": 0.9977
+  },
+  "hydro": {
+   "dispatched": 2086297.0,
+   "metered": 13522.0,
+   "ratio": 154.2849
+  },
+  "solar": {
+   "dispatched": 115537.0,
+   "metered": 41028.0,
+   "ratio": 2.816
+  },
+  "wind": {
+   "dispatched": 415137.0,
+   "metered": 52197.0,
+   "ratio": 7.9532
+  }
+ },
+ "2026-11": {
+  "days": 30,
+  "geothermal": {
+   "dispatched": 646393.0,
+   "metered": 637579.0,
+   "ratio": 1.0138
+  },
+  "hydro": {
+   "dispatched": 2164044.0,
+   "metered": 28914.0,
+   "ratio": 74.8447
+  },
+  "solar": {
+   "dispatched": 123578.0,
+   "metered": 42870.0,
+   "ratio": 2.8826
+  },
+  "wind": {
+   "dispatched": 372794.0,
+   "metered": 42145.0,
+   "ratio": 8.8455
+  }
+ }
+}
