@@ -8,18 +8,19 @@
   },
   "hydro": {
    "dispatched": 1948683.0,
-   "metered": 0.0,
-   "ratio": null
+   "metered": 1907134.0,
+   "ratio": 1.0218
   },
   "solar": {
    "dispatched": 46532.0,
-   "metered": 8830.0,
-   "ratio": 5.2694
+   "metered": 29689.0,
+   "ratio": 1.5673
   },
+  "version": 2,
   "wind": {
    "dispatched": 341385.0,
-   "metered": 0.0,
-   "ratio": null
+   "metered": 331007.0,
+   "ratio": 1.0314
   }
  },
  "2026-02": {
@@ -31,18 +32,19 @@
   },
   "hydro": {
    "dispatched": 1798184.0,
-   "metered": 0.0,
-   "ratio": null
+   "metered": 1747408.0,
+   "ratio": 1.0291
   },
   "solar": {
    "dispatched": 42875.0,
-   "metered": 7771.0,
-   "ratio": 5.517
+   "metered": 27153.0,
+   "ratio": 1.579
   },
+  "version": 2,
   "wind": {
    "dispatched": 265622.0,
-   "metered": 0.0,
-   "ratio": null
+   "metered": 257762.0,
+   "ratio": 1.0305
   }
  },
  "2026-03": {
@@ -54,18 +56,19 @@
   },
   "hydro": {
    "dispatched": 2022631.0,
-   "metered": 0.0,
-   "ratio": null
+   "metered": 1962555.0,
+   "ratio": 1.0306
   },
   "solar": {
    "dispatched": 40222.0,
-   "metered": 7636.0,
-   "ratio": 5.2672
+   "metered": 24223.0,
+   "ratio": 1.6605
   },
+  "version": 2,
   "wind": {
    "dispatched": 267405.0,
-   "metered": 0.0,
-   "ratio": null
+   "metered": 256377.0,
+   "ratio": 1.043
   }
  },
  "2026-04": {
@@ -77,18 +80,19 @@
   },
   "hydro": {
    "dispatched": 1831242.0,
-   "metered": 0.0,
-   "ratio": null
+   "metered": 1766586.0,
+   "ratio": 1.0366
   },
   "solar": {
    "dispatched": 31148.0,
-   "metered": 5525.0,
-   "ratio": 5.6375
+   "metered": 22386.0,
+   "ratio": 1.3914
   },
+  "version": 2,
   "wind": {
    "dispatched": 321014.0,
-   "metered": 11013.0,
-   "ratio": 29.1496
+   "metered": 309263.0,
+   "ratio": 1.038
   }
  },
  "2026-05": {
@@ -100,18 +104,19 @@
   },
   "hydro": {
    "dispatched": 2157704.0,
-   "metered": 0.0,
-   "ratio": null
+   "metered": 2093889.0,
+   "ratio": 1.0305
   },
   "solar": {
    "dispatched": 27432.0,
-   "metered": 5100.0,
-   "ratio": 5.3789
+   "metered": 16555.0,
+   "ratio": 1.657
   },
+  "version": 2,
   "wind": {
    "dispatched": 290505.0,
-   "metered": 20388.0,
-   "ratio": 14.2488
+   "metered": 279699.0,
+   "ratio": 1.0386
   }
  },
  "2026-06": {
@@ -123,18 +128,19 @@
   },
   "hydro": {
    "dispatched": 2166087.0,
-   "metered": 4650.0,
-   "ratio": 465.7852
+   "metered": 2105191.0,
+   "ratio": 1.0289
   },
   "solar": {
    "dispatched": 21465.0,
-   "metered": 3613.0,
-   "ratio": 5.9418
+   "metered": 12025.0,
+   "ratio": 1.7851
   },
+  "version": 2,
   "wind": {
    "dispatched": 352131.0,
-   "metered": 21072.0,
-   "ratio": 16.7107
+   "metered": 343653.0,
+   "ratio": 1.0247
   }
  },
  "2026-07": {
@@ -146,18 +152,19 @@
   },
   "hydro": {
    "dispatched": 2541694.0,
-   "metered": 29728.0,
-   "ratio": 85.4989
+   "metered": 2492970.0,
+   "ratio": 1.0195
   },
   "solar": {
    "dispatched": 30528.0,
-   "metered": 7255.0,
-   "ratio": 4.2078
+   "metered": 17875.0,
+   "ratio": 1.7078
   },
+  "version": 2,
   "wind": {
    "dispatched": 355361.0,
-   "metered": 28840.0,
-   "ratio": 12.3217
+   "metered": 340670.0,
+   "ratio": 1.0431
   }
  },
  "2026-08": {
@@ -169,18 +176,19 @@
   },
   "hydro": {
    "dispatched": 2455471.0,
-   "metered": 24880.0,
-   "ratio": 98.6924
+   "metered": 2406944.0,
+   "ratio": 1.0202
   },
   "solar": {
    "dispatched": 48288.0,
-   "metered": 16211.0,
-   "ratio": 2.9787
+   "metered": 30417.0,
+   "ratio": 1.5875
   },
+  "version": 2,
   "wind": {
    "dispatched": 417755.0,
-   "metered": 45999.0,
-   "ratio": 9.0818
+   "metered": 395404.0,
+   "ratio": 1.0565
   }
  },
  "2026-09": {
@@ -192,18 +200,19 @@
   },
   "hydro": {
    "dispatched": 2161738.0,
-   "metered": 23442.0,
-   "ratio": 92.2181
+   "metered": 2122745.0,
+   "ratio": 1.0184
   },
   "solar": {
    "dispatched": 69137.0,
-   "metered": 15284.0,
-   "ratio": 4.5234
+   "metered": 34663.0,
+   "ratio": 1.9946
   },
+  "version": 2,
   "wind": {
    "dispatched": 442582.0,
-   "metered": 59111.0,
-   "ratio": 7.4873
+   "metered": 416672.0,
+   "ratio": 1.0622
   }
  },
  "2026-10": {
@@ -215,18 +224,19 @@
   },
   "hydro": {
    "dispatched": 2086297.0,
-   "metered": 13522.0,
-   "ratio": 154.2849
+   "metered": 2053160.0,
+   "ratio": 1.0161
   },
   "solar": {
    "dispatched": 115537.0,
-   "metered": 41028.0,
-   "ratio": 2.816
+   "metered": 66312.0,
+   "ratio": 1.7423
   },
+  "version": 2,
   "wind": {
    "dispatched": 415137.0,
-   "metered": 52197.0,
-   "ratio": 7.9532
+   "metered": 393804.0,
+   "ratio": 1.0542
   }
  },
  "2026-11": {
@@ -238,18 +248,19 @@
   },
   "hydro": {
    "dispatched": 2164044.0,
-   "metered": 28914.0,
-   "ratio": 74.8447
+   "metered": 2113072.0,
+   "ratio": 1.0241
   },
   "solar": {
    "dispatched": 123578.0,
-   "metered": 42870.0,
-   "ratio": 2.8826
+   "metered": 56245.0,
+   "ratio": 2.1971
   },
+  "version": 2,
   "wind": {
    "dispatched": 372794.0,
-   "metered": 42145.0,
-   "ratio": 8.8455
+   "metered": 364182.0,
+   "ratio": 1.0236
   }
  }
 }
