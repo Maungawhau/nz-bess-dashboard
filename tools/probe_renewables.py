@@ -18,15 +18,11 @@ for p in ["Datasets/", "Datasets/Wholesale/", "Datasets/Wholesale/Generation/", 
     except Exception as e:
         print("##", p, "ERR", e)
 
-for pre in ["Datasets/Wholesale/Generation/GenerationFleet/Existing/", "Datasets/Wholesale/MappingsAndGeospatial/",
-            "Datasets/Environment/HydrologicalModellingDataset/", "Datasets/Wholesale/Generation/GenerationFleet/Proposed/"]:
-    n = emi.list_blobs(pre); print("\n## files", pre, len(n)); print("\n".join(n[:60]))
-for pre in ["Datasets/Environment/HydrologicalModellingDataset/"]:
-    n = [x for x in emi.list_blobs(pre) if x.lower().endswith(".csv")]
-    for x in n[:6]:
-        try:
-            t = emi.read_csv(x, nrows=4); print("\n###", x, list(t.columns)); print(t.to_string()[:1500])
-        except Exception as e: print(x, e)
+n = emi.list_blobs("Datasets/Environment/HydrologicalModellingDataset/")
+print("\n## HMD folders", sorted({x.split("/")[3] for x in n if x.count("/") >= 4}))
+print("\n".join([x for x in n if "Flows_" not in x]))
+for x in [x for x in n if "torage" in x and x.lower().endswith(".csv")][:8]:
+    t = emi.read_csv(x); print("\n###", x, len(t), list(t.columns)); print(t.tail(3).to_string()[:1500])
 ex = [x for x in emi.list_blobs("Datasets/Wholesale/Generation/GenerationFleet/Existing/") if x.lower().endswith(".csv")]
 f = sorted(ex)[-1]; print("\n## fleet file", f)
 fl = emi.read_csv(f)
@@ -34,8 +30,9 @@ print(list(fl.columns)); print(len(fl))
 for c in fl.columns:
     if fl[c].nunique() < 30:
         print(c, fl[c].value_counts().to_dict())
-txt = fl.astype(str).agg(" ".join, axis=1).str.upper()
-for k in ["WIND", "SOLAR", "GEO", "HYD"]:
+txt = fl["TechnologyCode"].astype(str).str.upper()
+print(fl.to_string())
+for k in []:
     print(f"\n-- {k}"); print(fl[txt.str.contains(k)].head(40).to_string())
 
 d = date(2026, 12, 10)
