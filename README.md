@@ -60,6 +60,26 @@ python tests/make_synthetic.py tests/fixtures 2026-01-01 2026-03-31
 EMI_LOCAL_DIR=tests/fixtures BESS_CONFIG=tests/bess_test.yaml python -m pipeline.build --from 2026-01-01 --to 2026-03-31
 ```
 
+## Renewables page (`docs/renewables.html`)
+
+A second page, switched from the header (Batteries | Renewables), covering every dispatched wind, solar,
+geothermal and hydro station, built in the same nightly run from the same EMI files plus offer forecasts.
+
+- **Tabs:** Overview (generation by type, wind vs solar, technology table, data quality) · Wind · Solar ·
+  Geothermal (same layout: tiles with installed MW, daily volume + capacity factor, GWAP vs TWAP, capture rate by
+  month with geothermal as the flat benchmark, correlation matrix, average day by month, cannibalisation scatter,
+  lulls/weak days/outages, farm table, day view) · Hydro & interplay (supply stack by half-hour, hydro and
+  thermal response slopes, rolling 30-day correlation, daily scatter, which schemes flex).
+- **View toggle:** per farm | by island | national | by technology. Aggregates sum half-hourly MWh and revenue;
+  they never average farms.
+- **New farms:** found automatically from `DispatchedGenerationPlant.csv` and their first cleared output.
+  `config/renewables.yaml` holds thresholds and optional per-unit overrides.
+- **Pipeline:** `pipeline/renewables.py` stores one small file per trading day in `data/processed/ren/` and
+  writes `docs/data/ren/` (meta, daily, lows, rolling, `month/` profiles and correlation statistics, `day/` files).
+- **Curtailment** is estimated from the offered "forecast of generation potential" minus cleared MW.
+- **Cross-check:** monthly Generation_MD metered data, compared with dispatched MWh at the same connection points.
+- **Not yet included:** daily lake storage (EMI's HMD stops at 2025; NZX Hydro is paid) and weather normalisation.
+
 ## Caveats
 
 - **Gross spot value, not profit.** Hedges, frequency keeping, constrained-off payments, transmission and reserve cost allocation, and losses are excluded.
