@@ -10,4 +10,4 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install requests pypdf pandas pyyaml
-      - run: python tools/probe_renewables.py
+      - run: python tools/probe_bess_vs_thermal.py 2026-09-01 2026-12-21
