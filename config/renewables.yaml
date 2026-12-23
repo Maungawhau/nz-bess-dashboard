@@ -6,6 +6,10 @@ settings:
   lull_hours: 6               # ... for at least this many hours
   geo_outage_cf: 0.6          # geothermal outage/derate = day below 60% of the station's normal output
   rolling_days: 30            # window for the hydro/thermal response chart
+  hvdc:                       # transfer limits for the battery counterfactual: the highest flow seen in each
+    north_max_mw: 1200        # direction over the trailing 90 days, capped here (a proxy for poles in service);
+    south_max_mw: 850         # southward is rarely pushed to its limit, so it never drops below the floor
+    south_floor_mw: 400
 
 # Optional fixes, keyed "POC/UNIT": use when a unit is missing from EMI's plant list or carries the wrong data.
 # Fields: name, fuel (wind|solar|geothermal|hydro|gas|coal|diesel|battery|other), mw, commissioned, station

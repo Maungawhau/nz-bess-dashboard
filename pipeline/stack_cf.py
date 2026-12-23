@@ -6,8 +6,8 @@ For every trading period, using the last energy offer of every generating unit a
               displaced, by fuel.
   charging:   take the batteries' charging load out and back off the most expensive tranches that WERE
               dispatched. Those tranches ran to supply the charging, by fuel.
-Both are run twice: on the whole national stack, and on North Island offers only (all batteries are in the NI;
-when the HVDC is constrained northwards the replacement has to come from the NI). The truth usually sits between.
+Three versions: "hv" lets South Island offers in only up to the HVDC headroom in that half-hour (the main
+estimate); "ni" uses North Island offers only and "nz" the whole national stack (the two bounds).
 
 Only offers priced at/above the node's final price can replace discharge, and only dispatched offers priced
 at/below it can be backed off for charging (cheaper offers that didn't run were physically held back; dearer
@@ -26,7 +26,7 @@ import pandas as pd
 
 TP_H = 0.5
 GROUPS = ("hydro", "geothermal", "wind", "solar", "thermal", "cogen", "other")
-SCOPES = ("nz", "ni")
+SCOPES = ("hv", "ni", "nz")   # hv: SI offers limited by HVDC headroom; ni / nz: the two bounds
 PROC = "data/processed/stackcf"
 
 
@@ -38,19 +38,25 @@ def fuel_group(fuel: str, station: str, cogen: set) -> str:
     return fuel if fuel in GROUPS else "other"
 
 
-def _take(price, qty, fuel, need, ascending=True):
-    """Fill `need` MW from tranches in price order. Returns MW per group and the last price used."""
+def _take(price, qty, fuel, need, ascending=True, si=None, si_cap=np.inf):
+    """Fill `need` MW from tranches in price order, taking at most si_cap MW from South Island tranches.
+    Returns MW per group, the last price used and any shortfall."""
     out = dict.fromkeys(GROUPS, 0.0)
     if need <= 0 or len(qty) == 0:
-        return out, np.nan, 0.0
+        return out, np.nan, need if need > 0 else 0.0
     order = np.argsort(price, kind="stable")
     if not ascending:
         order = order[::-1]
-    left, last = need, np.nan
+    left, last, si_left = need, np.nan, si_cap
     for i in order:
         if qty[i] <= 0:
             continue
         x = min(qty[i], left)
+        if si is not None and si[i]:
+            x = min(x, si_left)
+            if x <= 0:
+                continue
+            si_left -= x
         out[fuel[i]] += x
         left -= x
         last = price[i]
@@ -60,7 +66,8 @@ def _take(price, qty, fuel, need, ascending=True):
 
 
 def compute_day(d: date, co: pd.DataFrame, offers: pd.DataFrame, bt: pd.DataFrame, fleet: pd.DataFrame,
-                cogen: set, island_of: dict, ep: pd.DataFrame | None = None, ref_nodes: dict | None = None) -> pd.DataFrame:
+                cogen: set, island_of: dict, ep: pd.DataFrame | None = None, ref_nodes: dict | None = None,
+                hv: pd.DataFrame | None = None, lim: tuple | None = None) -> pd.DataFrame:
     """One row per trading period. bt: battery rows (tp, discharge_mw, charge_mw) for the day."""
     if offers is None or offers.empty or bt is None or bt.empty:
         return pd.DataFrame()
@@ -100,16 +107,27 @@ def compute_day(d: date, co: pd.DataFrame, offers: pd.DataFrame, bt: pd.DataFram
         o.loc[px_ok & (o["price"] > o["node_px"] + 0.01), "disp"] = 0.0
 
     b = bt.groupby("tp")[["discharge_mw", "charge_mw"]].sum()
+    flow = hv.set_index("tp")["flow"].to_dict() if hv is not None and not hv.empty else {}
+    ln, ls = lim if lim else (np.inf, np.inf)
     rows = []
     for tp, ot in o.groupby("tp"):
         dis = float(b["discharge_mw"].get(tp, 0.0)) if tp in b.index else 0.0
         chg = float(b["charge_mw"].get(tp, 0.0)) if tp in b.index else 0.0
         row = {"date": d, "tp": int(tp), "dis_mw": round(dis, 3), "chg_mw": round(chg, 3)}
+        f = flow.get(tp, np.nan)
+        row["flow_mw"] = None if np.isnan(f) else round(float(f), 1)
         for sc in SCOPES:
-            ox = ot if sc == "nz" else ot[ot["isl"] == "NI"]
+            if sc == "hv" and np.isnan(f):
+                continue
+            ox = ot if sc != "ni" else ot[ot["isl"] == "NI"]
             pr, gr = ox["price"].to_numpy(), ox["grp"].to_numpy()
-            dout, dpx, dshort = _take(pr, ox["spare"].to_numpy(), gr, dis, ascending=True)
-            cout, cpx, cshort = _take(pr, ox["disp"].to_numpy(), gr, chg, ascending=False)
+            si = (ox["isl"] == "SI").to_numpy() if sc == "hv" else None
+            # discharge: SI can send up to the northward headroom; charging: SI can cover it only as far as
+            # the flow can still move south (back down the northward flow, then reverse)
+            dcap = max(0.0, ln - f) if sc == "hv" else np.inf
+            ccap = max(0.0, ls + f) if sc == "hv" else np.inf
+            dout, dpx, dshort = _take(pr, ox["spare"].to_numpy(), gr, dis, True, si, dcap)
+            cout, cpx, cshort = _take(pr, ox["disp"].to_numpy(), gr, chg, False, si, ccap)
             for k in GROUPS:
                 row[f"{sc}_dis_{k}"] = round(dout[k], 3)
                 row[f"{sc}_chg_{k}"] = round(cout[k], 3)
@@ -127,8 +145,16 @@ def write_days(df: pd.DataFrame):
         g.sort_values("tp").to_csv(f"{PROC}/{d[:7]}/{d}.csv.gz", index=False)
 
 
-def done_days() -> set:
-    return {pd.Timestamp(os.path.basename(f)[:10]).date() for f in glob.glob(f"{PROC}/*/*.csv.gz")}
+def done_days(require: str = "flow_mw") -> set:
+    """Days already computed with the current method (files without the `require` column are redone)."""
+    out = set()
+    for f in glob.glob(f"{PROC}/*/*.csv.gz"):
+        try:
+            if require in pd.read_csv(f, nrows=0).columns:
+                out.add(pd.Timestamp(os.path.basename(f)[:10]).date())
+        except Exception:
+            pass
+    return out
 
 
 def read_all() -> pd.DataFrame:
@@ -144,6 +170,14 @@ def publish(df: pd.DataFrame, out: str):
     """Daily MWh per scope/direction/group, plus the battery MWh it is based on."""
     if df.empty:
         return
+    for s in SCOPES:                   # older files may not have every scope yet
+        for k in ("dis", "chg"):
+            for g in GROUPS:
+                if f"{s}_{k}_{g}" not in df:
+                    df[f"{s}_{k}_{g}"] = np.nan
+        for c in (f"{s}_dis_short", f"{s}_dis_px"):
+            if c not in df:
+                df[c] = np.nan
     cols = ["dis_mw", "chg_mw"] + [f"{s}_{k}_{g}" for s in SCOPES for k in ("dis", "chg") for g in GROUPS] + \
            [f"{s}_dis_short" for s in SCOPES]
     day = df.groupby("date")[cols].sum() * TP_H

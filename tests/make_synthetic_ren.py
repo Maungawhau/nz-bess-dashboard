@@ -104,6 +104,24 @@ def main(base, a, b):
                     add_of.append([d.isoformat(), tp, poc, u, "X", "Energy", "Injection", "", 1, round(pot, 2), 0.01, "N", round(pot * 0.9, 2)])
             for poc, k in (("HRP2201", 1.02), ("LTN2201", 0.98), ("ISL0661", 0.88), ("ASB0661", 0.9), ("THI2201", 1.0), ("CYD2201", 0.86)):
                 add_ep.append([d.isoformat(), tp, poc, round(p * k, 2)])
+        # nodal volumes with islands: generation from the plant above, load so the NI imports ~600 MW by day,
+        # with a few half-hours of southward flow
+        nv_p = f"{base}/{R}/DispatchAndPricing/NodalPricesAndVolumes/{y}/{s}_DispatchNodalPricesAndVolumes.csv"
+        nv = pd.read_csv(nv_p); nv["Island"] = "North Island"
+        gen = pd.DataFrame(add_co, columns=co.columns)
+        add_nv = []
+        for tp in range(1, 49):
+            g = gen[gen["TradingPeriodNumber"] == tp] if "TradingPeriodNumber" in gen else gen[gen.iloc[:, 1] == tp]
+            gi = g.groupby(g.iloc[:, 6])[g.columns[8]].sum()
+            ni_g, si_g = float(gi.get("North Island", 0)), float(gi.get("South Island", 0))
+            flow = 600 * np.sin(np.pi * tp / 48) - (250 if tp in (24, 25, 26) else 0)
+            ts_ = ts(d, tp)
+            add_nv.append([d.isoformat(), tp, ts_, "NIG0001", "", 0.0, ni_g, 100.0, "North Island"])
+            add_nv.append([d.isoformat(), tp, ts_, "SIG0001", "", 0.0, si_g, 90.0, "South Island"])
+            add_nv.append([d.isoformat(), tp, ts_, "NIL0001", "", ni_g + flow, 0.0, 100.0, "North Island"])
+            add_nv.append([d.isoformat(), tp, ts_, "SIL0001", "", max(si_g - flow * 1.03, 0), 0.0, 90.0, "South Island"])
+        nv = pd.concat([nv, pd.DataFrame(add_nv, columns=nv.columns)], ignore_index=True)
+        nv.to_csv(nv_p, index=False)
         co = pd.concat([co, pd.DataFrame(add_co, columns=co.columns)], ignore_index=True)
         of = pd.concat([of, pd.DataFrame(add_of, columns=of.columns)], ignore_index=True)
         ep = pd.concat([ep, pd.DataFrame(add_ep, columns=ep.columns)], ignore_index=True)

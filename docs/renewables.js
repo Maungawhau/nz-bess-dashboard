@@ -260,6 +260,8 @@ function quality() {
       <li>${q.missing.length ? `Missing: ${q.missing.slice(0, 8).map(prettyDate).join(", ")}${q.missing.length > 8 ? "…" : ""}` : "No missing days"}</li></ul></div>
     <div><h3>New farms detected</h3><ul>${q.new_stations.map((s) => `<li>${esc(s.name)} (${FL[group(s.fuel)]}${s.mw ? `, ${fmtN(s.mw)} MW` : ""}) – first output ${prettyDate(s.first_seen)}</li>`).join("") || "<li>None in this history</li>"}</ul></div>
     <div><h3>Dispatched ÷ metered (Generation_MD)</h3><ul>${gm || "<li>Metered data for these months isn't published yet (about 5 weeks after month end).</li>"}</ul></div>
+    <div><h3>HVDC estimate vs metered (northward GWh)</h3><ul>${Object.entries(q.hvdc || {}).sort().slice(-6).map(([m, e]) =>
+      `<li>${monthLabel(m)}: ${fmtN(e.north_est, 0)} vs ${fmtN(e.north_metered, 0)} GWh${e.north_metered ? ` (${e.north_est >= e.north_metered ? "+" : ""}${pct(e.north_est / e.north_metered - 1, 1)})` : ""}; south ${fmtN(e.south_est, 1)} vs ${fmtN(e.south_metered, 1)}</li>`).join("") || "<li>Metered HVDC data not published yet (about 3 weeks after month end).</li>"}</ul></div>
     <div><h3>Units not in EMI's plant list</h3><ul>${q.unmapped.map((w) => `<li>${esc(w.split(" is not")[0].replace("Unit ", ""))}</li>`).join("") || "<li>None</li>"}</ul></div>
   </div>`;
 }
@@ -519,12 +521,12 @@ async function dayCard(f, series) {
 async function hydroTab() {
   const reg = S.region, rn = reg === "NZ" ? "New Zealand" : reg === "NI" ? "North Island" : "South Island";
   $("#main").innerHTML =
-    card("c-stack", `Supply stack by half-hour · ${rn}`, "Average MW in each half-hour across the period, by fuel. Watch hydro shape itself around wind and solar.", `<div class="chart tall" id="g-stack"></div>`) +
+    card("c-stack", `Supply stack by half-hour · ${rn}`, `Average MW in each half-hour across the period, by fuel.${reg === "NZ" ? " Pick an island to see the HVDC transfer." : " Hatched: HVDC import; below zero: HVDC export (imports and exports are averaged separately, so flows both ways don't cancel)."}`, `<div class="chart tall" id="g-stack"></div>`) +
     card("c-thrun", "Is flexible thermal still in the stack?", "Monthly output of the plants that compete on price (Huntly units and peakers), and the share of half-hours they ran above 20 MW. Industrial cogeneration is shown separately: it runs on heat demand, not price.",
       `<div class="chart tall" id="g-thrun"></div>`) +
     card("c-disp", "What the batteries displaced (est.)", "For every half-hour: battery discharge is filled from the next-cheapest offers that weren't dispatched (above zero); battery charging is traced to the most expensive offers that ran (below zero). See How it's calculated for what this ignores.",
       `<div id="disp-tiles"></div><div class="chart tall" id="g-disp"></div><div class="note" id="disp-note"></div><div id="t-disp"></div>`,
-      seg("dscope", [["ni", "North Island offers only"], ["nz", "National offers"]], S.dscope || "ni")) +
+      seg("dscope", [["hv", "With HVDC limits"], ["ni", "NI offers only"], ["nz", "National offers"]], S.dscope || "hv")) +
     `<div class="grid2">` +
     card("c-slope", "Response to wind + solar, by month", "Change in hydro and flexible thermal MW per extra MW of national wind + solar, half-hourly. −1 would be a perfect offset. Faded bars: thermal was barely running, or wind and solar were heavily curtailed, so the figure means little.", `<div class="chart" id="g-slope"></div>`) +
     card("c-roll", "Rolling 30-day correlation", "Half-hourly correlation with national wind + solar, over the trailing 30 days. National.", `<div class="chart" id="g-roll"></div>`) + `</div>` +
@@ -576,18 +578,17 @@ const DLABEL = { hydro: "Hydro", geothermal: "Geothermal", wind: "Wind (curtaile
 async function dispCard(reg) {
   D.disp ||= await getJSON("data/ren/displace.json").catch(() => null);
   if (!D.disp) { $("#g-disp").innerHTML = `<p class="muted">Not built yet - appears after the next nightly run.</p>`; return; }
-  const sc = S.dscope || "ni", c = Object.fromEntries(D.disp.cols.map((k, i) => [k, i]));
+  const sc = S.dscope || "hv", c = Object.fromEntries(D.disp.cols.map((k, i) => [k, i]));
   const rows = D.disp.rows.filter((r) => r[0] >= S.from && r[0] <= S.to);
   const sum = (k) => rows.reduce((a, r) => a + (r[c[k]] || 0), 0);
   const dis = sum("dis_mwh"), chg = sum("chg_mwh");
   const D_ = Object.fromEntries(DGROUPS.map((g) => [g, sum(`${sc}_dis_${g}`)])), C_ = Object.fromEntries(DGROUPS.map((g) => [g, sum(`${sc}_chg_${g}`)]));
-  const other = sc === "ni" ? "nz" : "ni";
-  const thOther = sum(`${other}_dis_thermal`) - sum(`${other}_chg_thermal`);
+  const net = (x) => sum(`${x}_dis_thermal`) - sum(`${x}_chg_thermal`);
   $("#disp-tiles").innerHTML = tiles([
     ["Battery discharge", fmtE(dis), `charging ${fmtE(chg)}`],
     ["Flexible thermal displaced", fmtE(D_.thermal), dis ? `${pct(D_.thermal / dis)} of discharge` : ""],
     ["Flexible thermal run for charging", fmtE(C_.thermal), chg ? `${pct(C_.thermal / chg)} of charging` : ""],
-    ["Net flexible thermal", fmtE(D_.thermal - C_.thermal), `${sc === "ni" ? "national offers" : "NI-only offers"}: ${fmtE(thOther)}`],
+    ["Net flexible thermal displaced", fmtE(D_.thermal - C_.thermal), `range ${fmtE(net("nz"))} (national) – ${fmtE(net("ni"))} (NI only)`],
     ["Hydro displaced / run for charging", `${fmtE(D_.hydro)} / ${fmtE(C_.hydro)}`, "hydro water is stored, so this mostly shifts it in time"],
   ]);
   // monthly diverging stacked bars
@@ -604,13 +605,16 @@ async function dispCard(reg) {
       hovertemplate: `<b>${DLABEL[g]}</b> %{x}<br>ran for charging %{customdata:,.2f} GWh<extra></extra>`, customdata: dn.map((v) => -v) });
   }
   plot("g-disp", tr, { barmode: "relative", barcornerradius: 0, xaxis: { type: "category" }, yaxis: { title: { text: "GWh (up: displaced · down: for charging)" }, zeroline: true } });
-  $("#disp-note").textContent = `${sc === "ni" ? "North Island offers only: the upper bound for thermal, since all four batteries are in the North Island and the HVDC can limit what the South Island sends north." : "National offers: the lower bound for thermal, assuming the HVDC never binds."} Pale bars below zero: plant that ran to supply the charging.`;
+  $("#disp-note").textContent = `${{ hv: "South Island offers count only up to the HVDC headroom in each half-hour: northward room for discharge, room to swing south for charging. This is the main estimate.",
+    ni: "North Island offers only: the upper bound for thermal, as if the HVDC were always at its limit.",
+    nz: "National offers: the lower bound for thermal, as if the HVDC never limited anything." }[sc]} Pale bars below zero: plant that ran to supply the charging.`;
   $("#t-disp").innerHTML = table([{ h: "Month", f: (r) => monthLabel(r.m) }, { h: "Discharge", f: (r) => fmtE(r.dis) },
-    { h: "Thermal displaced (NI-only)", f: (r) => fmtE(r.ni_d) }, { h: "Thermal displaced (national)", f: (r) => fmtE(r.nz_d) },
-    { h: "Charging", f: (r) => fmtE(r.chg) }, { h: "Thermal for charging (NI / national)", f: (r) => `${fmtE(r.ni_c)} / ${fmtE(r.nz_c)}` },
-    { h: "Net thermal (NI / national)", f: (r) => `${fmtE(r.ni_d - r.ni_c)} / ${fmtE(r.nz_d - r.nz_c)}` }],
+    { h: "Charging", f: (r) => fmtE(r.chg) },
+    { h: "Thermal displaced (HVDC limits)", f: (r) => fmtE(r.hv_d) }, { h: "Thermal for charging", f: (r) => fmtE(r.hv_c) },
+    { h: "Net thermal (HVDC limits)", f: (r) => fmtE(r.hv_d - r.hv_c) }, { h: "Range: national – NI only", f: (r) => `${fmtE(r.nz_d - r.nz_c)} – ${fmtE(r.ni_d - r.ni_c)}` }],
     months.map((m) => { const rr = rows.filter((r) => r[0].startsWith(m)), s2 = (k) => rr.reduce((a, r) => a + (r[c[k]] || 0), 0);
-      return { m, dis: s2("dis_mwh"), chg: s2("chg_mwh"), ni_d: s2("ni_dis_thermal"), nz_d: s2("nz_dis_thermal"), ni_c: s2("ni_chg_thermal"), nz_c: s2("nz_chg_thermal") }; }).reverse());
+      return { m, dis: s2("dis_mwh"), chg: s2("chg_mwh"), hv_d: s2("hv_dis_thermal"), hv_c: s2("hv_chg_thermal"),
+        ni_d: s2("ni_dis_thermal"), nz_d: s2("nz_dis_thermal"), ni_c: s2("ni_chg_thermal"), nz_c: s2("nz_chg_thermal") }; }).reverse());
 }
 
 async function stackChart(reg) {
@@ -625,7 +629,20 @@ async function stackChart(reg) {
     tr.push({ type: "scatter", mode: "lines", stackgroup: "s", name: FL[f], x, y: y.map((v) => v / W), line: { color: fuelColor(f), width: 0.5 }, fillcolor: fuelColor(f),
       hovertemplate: `<b>${FL[f]}</b> %{x}<br>%{y:,.0f} MW<extra></extra>` });
   }
-  plot("g-stack", tr, { yaxis: { title: { text: "Average MW" } }, xaxis: { nticks: 13 }, hovermode: "x unified" });
+  if (reg !== "NZ") {
+    const prof = (k) => { const y = new Array(48).fill(0); let W = 0;
+      files.forEach((fl, i) => { const p = fl?.profile?.[k]; if (!p) return; W += w[i]; p.forEach((v, t) => (y[t] += v * w[i])); });
+      return W ? y.map((v) => v / W) : null; };
+    const other = reg === "NI" ? "South Island" : "North Island";
+    const inn = prof(`@hvdc_in:${reg}`), out = prof(`@hvdc_out:${reg}`), col = css("--f-hvdc");
+    if (inn && inn.some((v) => v > 1)) tr.push({ type: "scatter", mode: "lines", stackgroup: "s", name: `HVDC import from ${other}`, x, y: inn,
+      line: { color: col, width: 0.5 }, fillcolor: col, fillpattern: { shape: "/", bgcolor: col, fgcolor: css("--surface-1"), size: 7, solidity: 0.25 },
+      hovertemplate: `<b>HVDC import</b> %{x}<br>%{y:,.0f} MW<extra></extra>` });
+    if (out && out.some((v) => v > 1)) tr.push({ type: "scatter", mode: "lines", stackgroup: "neg", name: `HVDC export to ${other}`, x, y: out.map((v) => -v),
+      line: { color: col, width: 0.5 }, fillcolor: tint(col, 0.45),
+      hovertemplate: `<b>HVDC export</b> %{x}<br>%{customdata:,.0f} MW<extra></extra>`, customdata: out });
+  }
+  plot("g-stack", tr, { yaxis: { title: { text: "Average MW" }, zeroline: true }, xaxis: { nticks: 13 }, hovermode: "x unified" });
 }
 
 async function monthStats(reg) {
@@ -716,7 +733,8 @@ function notes() {
     <li><b>Hydro response</b>: the slope of hydro MW against national wind + solar MW, half-hourly. −0.6 means hydro ran 0.6 MW lower for each extra MW of wind and solar. This shows association, not proof that hydro moved because of wind.</li>
     <li><b>Flexible thermal vs cogeneration</b>: "flexible thermal" is the gas, coal and diesel plant that competes on price (Huntly units, Stratford, Junction Road, McKee, Whirinaki). Industrial cogeneration (Glenbrook Steel, Kinleith, Fonterra Whareroa, Kapuni; listed in <code>config/renewables.yaml</code>) runs on its host's heat demand, so it is shown as its own group and left out of every thermal response figure.</li>
     <li><b>When a response figure means little</b>: when flexible thermal ran in fewer than ${pct(THERMAL_ON)} of half-hours in a month, there is almost nothing left for wind or batteries to push out, so its slope is near zero by construction. When more than ${pct(CURTAIL_HEAVY)} of wind and solar's offered potential was curtailed, extra wind was curtailed rather than met by hydro backing off. Both cases are faded.</li>
-    <li><b>What the batteries displaced (estimate)</b>: for every half-hour, using every generator's last energy offer and its cleared MW (wind and solar capped at their offered forecast). Battery discharge is filled from the cheapest offer tranches that were not dispatched: that is the plant the discharge kept out. Battery charging is traced to the most expensive tranches that were dispatched: that is the plant that ran to supply it. It's run twice, on North Island offers only (upper bound for thermal; all batteries are in the North Island) and on national offers (lower bound; assumes the HVDC never binds). It ignores transmission constraints and losses, unit commitment (a Huntly unit that was off can't start for one half-hour, so the estimate can overstate thermal), reserves (batteries carrying reserve frees other plant from it, which isn't counted), and that hydro water not used now is used later. Read it as "the next offer in the stack", not a market re-solve.</li>
+    <li><b>What the batteries displaced (estimate)</b>: for every half-hour, using every generator's last energy offer and its cleared MW (wind and solar capped at their offered forecast). Battery discharge is filled from the cheapest offer tranches that were not dispatched: that is the plant the discharge kept out. Battery charging is traced to the most expensive tranches that were dispatched: that is the plant that ran to supply it. The main estimate lets South Island offers in only up to the HVDC headroom in that half-hour (see HVDC). It's also run on North Island offers only (upper bound for thermal) and on national offers (lower bound, as if the HVDC never binds). It ignores transmission constraints and losses, unit commitment (a Huntly unit that was off can't start for one half-hour, so the estimate can overstate thermal), reserves (batteries carrying reserve frees other plant from it, which isn't counted), and that hydro water not used now is used later. Read it as "the next offer in the stack", not a market re-solve.</li>
+    <li><b>HVDC</b>: each half-hour's transfer is North Island load minus North Island generation, from EMI's dispatch nodal volumes (positive = northward, so net of NI losses); the South Island side is SI generation minus SI load. Imports and exports are averaged separately, so a month with flow both ways doesn't cancel out. Checked monthly against EMI's metered HVDC flows (Data quality on the Overview tab). In the battery estimate, transfer limits are the highest flow seen in each direction over the trailing 90 days, capped at ${"1,200"} MW north and 850 MW south, with a 400 MW floor southward (<code>config/renewables.yaml</code>). Discharge can draw South Island offers up to the northward headroom (limit − flow; larger when the link was running south). Charging can be supplied from the South Island only as far as the flow can still move south (south limit + flow).</li>
     <li><b>Wind lulls</b>: the fleet capacity factor stays below ${pct(D.meta.settings.lull_cf || 0.1)} for ${D.meta.settings.lull_hours || 6}+ hours. <b>Geothermal outages</b>: runs of days below ${pct(D.meta.settings.geo_outage_cf || 0.6)} of the station's median output.</li>
   </ul>
   <h3>Sources</h3>

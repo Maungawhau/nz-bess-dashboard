@@ -351,7 +351,7 @@ def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
 
 
 def publish(ren: pd.DataFrame, market: pd.DataFrame, settings: dict, smeta: dict, warnings: list,
-            genmd: dict | None = None, out: str = OUT):
+            genmd: dict | None = None, out: str = OUT, hv: pd.DataFrame | None = None, hv_check: dict | None = None):
     if ren.empty:
         return
     rs = settings.get("renewables", {})
@@ -427,6 +427,12 @@ def publish(ren: pd.DataFrame, market: pd.DataFrame, settings: dict, smeta: dict
         for r in REGIONS:
             agg[f"@{f}:{r}"] = fuel_series(groups.get(f, (f,)), r)
     A = pd.DataFrame(agg)
+    # HVDC: import/export per island, kept apart so a month with flow both ways doesn't cancel out
+    if hv is not None and not hv.empty:
+        h = hv.set_index(["date", "tp"]).reindex(idx)
+        flow, si = h["flow"].fillna(0), h["si_net"].fillna(0)
+        A["@hvdc_in:NI"], A["@hvdc_out:NI"] = flow.clip(lower=0), (-flow).clip(lower=0)
+        A["@hvdc_out:SI"], A["@hvdc_in:SI"] = si.clip(lower=0), (-si).clip(lower=0)
     stn_cols = sorted(s for s in S if S[s]["fuel"] in FOCUS + ("hydro",))
     W = hh[hh["station"].isin(stn_cols)].pivot_table(index=["date", "tp"], columns="station", values="mw",
                                                       aggfunc="sum").reindex(idx).fillna(0)
@@ -483,7 +489,7 @@ def publish(ren: pd.DataFrame, market: pd.DataFrame, settings: dict, smeta: dict
                                                      or (not x["commissioned"] and x["first_seen"] > str(s0 + timedelta(days=60))))]
     quality = {"first": str(min(have)), "last": str(last), "days": len(have), "missing": missing,
                "unmapped": sorted({w for w in warnings if "not in EMI's plant list" in w})[:30],
-               "new_stations": sorted(new, key=lambda x: x["first_seen"]), "genmd": genmd or {},
+               "new_stations": sorted(new, key=lambda x: x["first_seen"]), "genmd": genmd or {}, "hvdc": hv_check or {},
                "warnings": sorted({w for w in warnings if "not in EMI's plant list" not in w})[-40:]}
 
     meta = {"generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),

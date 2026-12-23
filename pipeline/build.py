@@ -22,6 +22,7 @@ from . import events as E
 from . import constrained as C
 from . import renewables as R
 from . import stack_cf as SC
+from . import hvdc as HV
 
 CON_COLS = ["con_energy", "con_reserve", "con_charge", "con_total", "oom_mwh"]
 
@@ -101,7 +102,9 @@ def _publish_ren(settings, warnings, market, fleet=None, check_genmd=True):
         if fleet is None:
             fleet = R.load_fleet(load_ren_config()[1])
         genmd = R.genmd_check(ren, fleet, warnings) if check_genmd else _json_or(R.GENMD_FILE, {})
-        R.publish(ren, market, settings, R.station_meta(fleet), warnings, genmd)
+        hv = HV.read_all()
+        hvc = HV.metered_check(hv, warnings) if check_genmd else _json_or(HV.CHECK, {})
+        R.publish(ren, market, settings, R.station_meta(fleet), warnings, genmd, hv=hv, hv_check=hvc)
         SC.publish(SC.read_all(), R.OUT)
     except Exception as e:
         import traceback
@@ -179,6 +182,37 @@ def run(start=None, end=None, skip_displacement=False, publish_only=False):
     new_ren, new_cf, ren_warn = [], [], []      # renewables warnings go to the renewables page, not the battery page
     cogen = set(settings["renewables"].get("cogeneration", []) or [])
     isl_of = {s["id"]: s["island"] for s in _json_or("docs/data/ren/meta.json", {}).get("stations", [])}
+    hv_hist = HV.read_all()
+    hv_new = []
+    lim = HV.limits(hv_hist, settings["renewables"])
+
+    def lim_for(d):
+        if d in lim:
+            return lim[d]
+        prior = [k for k in lim if k < d]
+        if prior:
+            return lim[max(prior)]
+        h = settings["renewables"].get("hvdc", {}) or {}
+        return (h.get("north_max_mw", 1200), h.get("south_floor_mw", 400))
+
+    hv_cache = {}
+
+    def hv_day(d, refresh=False):
+        """HVDC flows for a day: recomputed for days being (re)processed, otherwise from history."""
+        if d in hv_cache:
+            return hv_cache[d]
+        have = hv_hist[hv_hist["date"] == d] if not hv_hist.empty else pd.DataFrame()
+        if not have.empty and not refresh:
+            return have
+        try:
+            x = HV.compute_day(d)
+        except Exception as e:
+            ren_warn.append(f"{d}: HVDC: {type(e).__name__}: {e}")
+            return None
+        if x is not None and not x.empty:
+            hv_cache[d] = x
+            hv_new.append(x)
+        return x
 
     def ren_day(d, co, bt, need_ren=True, need_cf=True):
         """Renewables rows and the battery offer-stack counterfactual for one day (one read of the offers file)."""
@@ -197,7 +231,8 @@ def run(start=None, end=None, skip_displacement=False, publish_only=False):
                 new_ren.append(r)
         if need_cf and offers is not None and bt is not None and not bt.empty:
             try:
-                x = SC.compute_day(d, co, offers, bt, rfleet, cogen, isl_of, B.energy_prices(d), settings.get("reference_nodes"))
+                x = SC.compute_day(d, co, offers, bt, rfleet, cogen, isl_of, B.energy_prices(d), settings.get("reference_nodes"),
+                                   hv_day(d), lim_for(d))
                 if not x.empty:
                     new_cf.append(x)
             except Exception as e:
@@ -227,6 +262,7 @@ def run(start=None, end=None, skip_displacement=False, publish_only=False):
                     t = t.merge(con.drop(columns="date"), on=["bess", "tp"], how="left")
             t = _with_con(t)
             try:
+                hv_day(d, refresh=True)
                 ren_day(d, co, t)
             except Exception as e:
                 ren_warn.append(f"{d}: renewables: {type(e).__name__}: {e}")
@@ -270,6 +306,23 @@ def run(start=None, end=None, skip_displacement=False, publish_only=False):
         have_ren = R.done_days() | {d for d in done_days}
         have_cf = SC.done_days() | {d for d in done_days}
         allds = sorted((set(tp_all["date"]) if not tp_all.empty else set()) | set(done_days))
+        # HVDC first (cheap: nodal volumes only), so transfer limits exist before the counterfactual runs
+        have_h = set(hv_hist["date"]) if not hv_hist.empty else set()
+        todo_h = [d for d in allds if d not in have_h and d not in hv_cache]
+        if todo_h:
+            print(f"back-filling HVDC flows for {len(todo_h)} day(s)")
+        for d in todo_h:
+            try:
+                hv_day(d)
+            finally:
+                emi.clear_cache()
+        if hv_new:
+            HV.write_days(pd.concat(hv_new, ignore_index=True))
+            hv_hist = HV.read_all()
+            hv_new.clear()
+            hv_cache.clear()
+            lim.clear()
+            lim.update(HV.limits(hv_hist, settings["renewables"]))
         todo_r = [d for d in allds if d not in have_ren or d not in have_cf][: settings["renewables"].get("max_new_days_per_run", 400)]
         if todo_r:
             print(f"back-filling renewables / battery stack counterfactual for {len(todo_r)} day(s)")
@@ -286,6 +339,8 @@ def run(start=None, end=None, skip_displacement=False, publish_only=False):
         R.write_days(pd.concat([x for x in new_ren if not x.empty], ignore_index=True))
     if new_cf:
         SC.write_days(pd.concat(new_cf, ignore_index=True))
+    if hv_new:
+        HV.write_days(pd.concat(hv_new, ignore_index=True))
 
     new_mkt = [m for m in new_mkt if not m.empty]
     if new_mkt:
