@@ -81,6 +81,9 @@ geothermal and hydro station, built in the same nightly run from the same EMI fi
 - **Battery displacement (est.):** `pipeline/stack_cf.py` - per half-hour, battery discharge is filled from undispatched
   offers priced at/above the node price, charging traced to dispatched offers at/below it; NI-only and national
   scopes give a range. Ignores constraints, unit commitment and reserves.
+- **HVDC:** `pipeline/hvdc.py` - signed transfer per half-hour (north +) = NI load − NI generation from dispatch nodal
+  volumes; island stacks show import/export layers; monthly check against metered `HVDC_Flows`. The battery estimate
+  limits SI offers to the HVDC headroom and treats the link as full when island prices separate ($50 and 1.5×).
 - **Curtailment** is estimated from the offered "forecast of generation potential" minus cleared MW.
 - **Cross-check:** monthly Generation_MD metered data, compared with dispatched MWh at the same connection points.
 - **Not yet included:** daily lake storage (EMI's HMD stops at 2025; NZX Hydro is paid) and weather normalisation.
