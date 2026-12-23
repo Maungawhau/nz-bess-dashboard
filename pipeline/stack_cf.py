@@ -166,10 +166,28 @@ def read_all() -> pd.DataFrame:
     return df
 
 
-def publish(df: pd.DataFrame, out: str):
-    """Daily MWh per scope/direction/group, plus the battery MWh it is based on."""
+def publish(df: pd.DataFrame, out: str, market: pd.DataFrame | None = None, sep: dict | None = None):
+    """Daily MWh per scope/direction/group, plus the battery MWh it is based on.
+
+    The flow-based HVDC headroom misses the limits that actually bind most often (reserve cover, pole
+    availability on the day). Where island prices show the link was full northwards (the battery page's price
+    separation rule: NI above SI by min_gap and by min_ratio), the main estimate uses North Island offers only."""
     if df.empty:
         return
+    df = df.copy()
+    df["bind"] = 0.0
+    if market is not None and not market.empty and sep:
+        mk = market[["date", "tp", "ni_price", "si_price"]].copy()
+        mk["date"] = mk["date"].astype(str)
+        df = df.merge(mk, on=["date", "tp"], how="left")
+        b = ((df["ni_price"] - df["si_price"]) >= sep.get("min_gap", 50)) & \
+            (df["ni_price"] >= sep.get("min_ratio", 1.5) * df["si_price"].clip(lower=1))
+        for k in ("dis", "chg"):
+            for g in GROUPS:
+                df.loc[b, f"hv_{k}_{g}"] = df.loc[b, f"ni_{k}_{g}"]
+        df.loc[b, "hv_dis_px"] = df.loc[b, "ni_dis_px"]
+        df["bind"] = b.astype(float)
+    df["bind_dis_mw"] = df["dis_mw"] * df["bind"]
     for s in SCOPES:                   # older files may not have every scope yet
         for k in ("dis", "chg"):
             for g in GROUPS:
@@ -178,7 +196,7 @@ def publish(df: pd.DataFrame, out: str):
         for c in (f"{s}_dis_short", f"{s}_dis_px"):
             if c not in df:
                 df[c] = np.nan
-    cols = ["dis_mw", "chg_mw"] + [f"{s}_{k}_{g}" for s in SCOPES for k in ("dis", "chg") for g in GROUPS] + \
+    cols = ["dis_mw", "chg_mw", "bind_dis_mw"] + [f"{s}_{k}_{g}" for s in SCOPES for k in ("dis", "chg") for g in GROUPS] + \
            [f"{s}_dis_short" for s in SCOPES]
     day = df.groupby("date")[cols].sum() * TP_H
     # discharge-weighted average of the counterfactual price (what price would have been without the batteries)

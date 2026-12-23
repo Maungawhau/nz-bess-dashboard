@@ -105,7 +105,7 @@ def _publish_ren(settings, warnings, market, fleet=None, check_genmd=True):
         hv = HV.read_all()
         hvc = HV.metered_check(hv, warnings) if check_genmd else _json_or(HV.CHECK, {})
         R.publish(ren, market, settings, R.station_meta(fleet), warnings, genmd, hv=hv, hv_check=hvc)
-        SC.publish(SC.read_all(), R.OUT)
+        SC.publish(SC.read_all(), R.OUT, market, settings.get("price_separation"))
     except Exception as e:
         import traceback
         traceback.print_exc()
