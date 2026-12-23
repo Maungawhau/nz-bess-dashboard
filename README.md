@@ -76,6 +76,11 @@ geothermal and hydro station, built in the same nightly run from the same EMI fi
   `config/renewables.yaml` holds thresholds and optional per-unit overrides.
 - **Pipeline:** `pipeline/renewables.py` stores one small file per trading day in `data/processed/ren/` and
   writes `docs/data/ren/` (meta, daily, lows, rolling, `month/` profiles and correlation statistics, `day/` files).
+- **Thermal split:** industrial cogeneration (list in `config/renewables.yaml`) is its own group; "flexible thermal" is the
+  price-setting plant. Response figures are faded when flexible thermal ran in <25% of half-hours or curtailment >10%.
+- **Battery displacement (est.):** `pipeline/stack_cf.py` - per half-hour, battery discharge is filled from undispatched
+  offers priced at/above the node price, charging traced to dispatched offers at/below it; NI-only and national
+  scopes give a range. Ignores constraints, unit commitment and reserves.
 - **Curtailment** is estimated from the offered "forecast of generation potential" minus cleared MW.
 - **Cross-check:** monthly Generation_MD metered data, compared with dispatched MWh at the same connection points.
 - **Not yet included:** daily lake storage (EMI's HMD stops at 2025; NZX Hydro is paid) and weather normalisation.
