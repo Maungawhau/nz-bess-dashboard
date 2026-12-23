@@ -1,0 +1,79 @@
+{
+ "2026-01": {
+  "days": 31,
+  "north_est": 210.0,
+  "north_metered": 267.2,
+  "south_est": 6.8,
+  "south_metered": 4.5
+ },
+ "2026-02": {
+  "days": 28,
+  "north_est": 141.1,
+  "north_metered": 184.1,
+  "south_est": 26.4,
+  "south_metered": 15.3
+ },
+ "2026-03": {
+  "days": 31,
+  "north_est": 125.7,
+  "north_metered": 171.3,
+  "south_est": 28.0,
+  "south_metered": 19.9
+ },
+ "2026-04": {
+  "days": 30,
+  "north_est": 76.2,
+  "north_metered": 112.7,
+  "south_est": 79.3,
+  "south_metered": 56.9
+ },
+ "2026-05": {
+  "days": 31,
+  "north_est": 161.7,
+  "north_metered": 214.2,
+  "south_est": 35.8,
+  "south_metered": 25.8
+ },
+ "2026-06": {
+  "days": 30,
+  "north_est": 205.4,
+  "north_metered": 269.9,
+  "south_est": 17.0,
+  "south_metered": 11.7
+ },
+ "2026-07": {
+  "days": 31,
+  "north_est": 361.6,
+  "north_metered": 436.9,
+  "south_est": 4.8,
+  "south_metered": 2.7
+ },
+ "2026-08": {
+  "days": 31,
+  "north_est": 405.5,
+  "north_metered": 483.3,
+  "south_est": 1.4,
+  "south_metered": 0.8
+ },
+ "2026-09": {
+  "days": 30,
+  "north_est": 405.8,
+  "north_metered": 473.5,
+  "south_est": 1.4,
+  "south_metered": 1.0
+ },
+ "2026-10": {
+  "days": 31,
+  "north_est": 412.6,
+  "north_metered": 480.4,
+  "south_est": 0.7,
+  "south_metered": 0.5
+ },
+ "2026-11": {
+  "days": 30,
+  "north_est": 434.6,
+  "north_metered": 491.9,
+  "south_est": 0.1,
+  "south_metered": 0.2
+ }
+}
