@@ -15,3 +15,12 @@ overrides: {}
 #    fuel: solar
 #    mw: 120
 #    commissioned: 2026-09-01
+
+# Industrial cogeneration: gas plant that runs on its host's heat demand, not on price. Shown as its own group
+# ("Cogeneration") so that "thermal" means the flexible plant that competes in the merit order.
+# Ids are the station slugs used on the page (EMI plant name, lower case, dashes).
+cogeneration:
+  - glenbrook-steel
+  - kinleith
+  - fonterra-dairy-whareroa
+  - kapuni

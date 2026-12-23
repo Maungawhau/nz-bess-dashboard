@@ -6,9 +6,11 @@ const css = (v) => getComputedStyle($(".viz-root")).getPropertyValue(v).trim();
 const D = { months: {}, days: {}, mkt: {} };
 const S = { tab: "overview", from: null, to: null, view: "asset", region: "NZ", sel: {}, basis: "hh", mix: "mwh",
             prof: {}, day: {}, dayKey: {} };
-const STACK = ["hydro", "geothermal", "wind", "solar", "gas", "battery", "coal", "other"];
-const FL = { hydro: "Hydro", geothermal: "Geothermal", wind: "Wind", solar: "Solar", gas: "Gas", battery: "Batteries",
-             coal: "Coal", other: "Diesel & other", thermal: "Thermal", intermittent: "Wind + solar" };
+const STACK = ["hydro", "geothermal", "wind", "solar", "gas", "cogen", "battery", "coal", "other"];   // validated adjacency
+const FL = { hydro: "Hydro", geothermal: "Geothermal", wind: "Wind", solar: "Solar", gas: "Gas", battery: "Batteries", cogen: "Cogeneration",
+             coal: "Coal", other: "Diesel & other", thermal: "Flexible thermal", intermittent: "Wind + solar" };
+const THERMAL_ON = 0.25;     // below this share of half-hours running, flexible thermal is "out of the stack"
+const CURTAIL_HEAVY = 0.10;  // wind+solar curtailment share that marks a month on the hydro response chart
 const RENEW = ["hydro", "geothermal", "wind", "solar"];
 const FOCUS = ["wind", "solar", "geothermal"];
 const group = (f) => (STACK.includes(f) ? f : "other");
@@ -364,10 +366,10 @@ async function corrChart(f) {
     const ss = stationsOf(f).filter((s) => S.sel[f].has(s.id)).slice(0, 24);
     keys = ss.map((s) => s.id); labels = ss.map((s) => s.name.replace(/ (Wind|Solar) Farm$/i, ""));
   } else if (S.view === "island") {
-    const fs = ["wind", "solar", "geothermal", "hydro", "thermal"];
+    const fs = ["wind", "solar", "geothermal", "hydro", "thermal", "cogen"];
     keys = fs.flatMap((x) => ["NI", "SI"].map((i) => `@${x}:${i}`)); labels = fs.flatMap((x) => ["NI", "SI"].map((i) => `${FL[x]} ${i}`));
   } else {
-    const fs = ["wind", "solar", "geothermal", "hydro", "thermal", "battery"];
+    const fs = ["wind", "solar", "geothermal", "hydro", "thermal", "cogen", "battery"];
     keys = fs.map((x) => `@${x}:NZ`); labels = fs.map((x) => FL[x]);
   }
   let r;
@@ -518,21 +520,103 @@ async function hydroTab() {
   const reg = S.region, rn = reg === "NZ" ? "New Zealand" : reg === "NI" ? "North Island" : "South Island";
   $("#main").innerHTML =
     card("c-stack", `Supply stack by half-hour · ${rn}`, "Average MW in each half-hour across the period, by fuel. Watch hydro shape itself around wind and solar.", `<div class="chart tall" id="g-stack"></div>`) +
+    card("c-thrun", "Is flexible thermal still in the stack?", "Monthly output of the plants that compete on price (Huntly units and peakers), and the share of half-hours they ran above 20 MW. Industrial cogeneration is shown separately: it runs on heat demand, not price.",
+      `<div class="chart tall" id="g-thrun"></div>`) +
+    card("c-disp", "What the batteries displaced (est.)", "For every half-hour: battery discharge is filled from the next-cheapest offers that weren't dispatched (above zero); battery charging is traced to the most expensive offers that ran (below zero). See How it's calculated for what this ignores.",
+      `<div id="disp-tiles"></div><div class="chart tall" id="g-disp"></div><div class="note" id="disp-note"></div><div id="t-disp"></div>`,
+      seg("dscope", [["ni", "North Island offers only"], ["nz", "National offers"]], S.dscope || "ni")) +
     `<div class="grid2">` +
-    card("c-slope", "Hydro response to wind + solar, by month", "Change in hydro (and thermal) MW per extra MW of national wind + solar, half-hourly. −1 would be a perfect offset.", `<div class="chart" id="g-slope"></div>`) +
+    card("c-slope", "Response to wind + solar, by month", "Change in hydro and flexible thermal MW per extra MW of national wind + solar, half-hourly. −1 would be a perfect offset. Faded bars: thermal was barely running, or wind and solar were heavily curtailed, so the figure means little.", `<div class="chart" id="g-slope"></div>`) +
     card("c-roll", "Rolling 30-day correlation", "Half-hourly correlation with national wind + solar, over the trailing 30 days. National.", `<div class="chart" id="g-roll"></div>`) + `</div>` +
     `<div class="grid2">` +
     card("c-hs", "Daily hydro vs wind + solar", "Each dot is a day. Lake storage would sit here too, but there's no free daily 2026 storage series (see How it's calculated).", `<div class="chart" id="g-hs"></div><div class="note" id="hs-note"></div>`) +
     card("c-flex", "Which schemes flex", "Each hydro station's MW change per extra MW of national wind + solar over the period, half-hourly. Longer bars to the left flex more.", `<div class="chart" id="g-flex"></div>`) + `</div>` +
-    card("c-th", "Thermal response check", "Does thermal also back off when wind and solar run? Daily GWh, and the monthly figures behind the charts above.",
+    card("c-th", "Flexible thermal response check", "Daily flexible thermal against national wind + solar, and the monthly figures behind the charts above.",
       `<div class="grid2"><div class="chart" id="g-th"></div><div id="t-th"></div></div>`);
-  await stackChart(reg); await slopeChart(reg); rollChart(); scatterHS(reg); await flexChart(reg); await thermalCheck(reg);
+  onSeg("dscope", (v) => { S.dscope = v; dispCard(reg); });
+  await stackChart(reg); await thermalRunning(reg); await dispCard(reg); await slopeChart(reg); rollChart(); scatterHS(reg); await flexChart(reg); await thermalCheck(reg);
+}
+
+function thermalStations() {   // biggest first: fixes each thermal plant's colour
+  return D.meta.stations.filter((s) => ["gas", "coal", "diesel"].includes(s.fuel)).sort((a, b) => (b.mw || 0) - (a.mw || 0) || a.name.localeCompare(b.name));
+}
+async function thermalRunning(reg) {
+  const ms = monthsInRange(), files = await Promise.all(ms.map(monthFile));
+  const th = thermalStations().filter((s) => reg === "NZ" || s.island === reg);
+  const x = ms.map(monthLabel), tr = [];
+  th.forEach((s, i) => {
+    const y = files.map((f) => f?.thermal?.gwh?.[s.id] || 0);
+    if (!y.some((v) => v > 0.05)) return;
+    const col = i < 7 ? css(`--s${i + 1}`) : css("--s-other");
+    tr.push({ type: "bar", name: s.name, x, y, marker: { color: col, line: { color: css("--surface-1"), width: 1 } },
+      hovertemplate: `<b>${esc(s.name)}</b> %{x}<br>%{y:,.1f} GWh<extra></extra>` });
+  });
+  const cg = D.meta.stations.filter((s) => s.fuel === "cogen" && (reg === "NZ" || s.island === reg)).map((s) => s.id);
+  const cgw = monthlyGWh((r) => cg.includes(r.st));
+  tr.push({ type: "scatter", mode: "lines+markers", name: "Cogeneration (for reference)", x, y: ms.map((m) => cgw[m] || 0),
+    line: { color: fuelColor("cogen"), width: 2, dash: "dot" }, marker: { size: 8, color: fuelColor("cogen") },
+    hovertemplate: "<b>Cogeneration</b> %{x}<br>%{y:,.1f} GWh<extra></extra>" });
+  const on = files.map((f) => f?.thermal?.on?.[reg]);
+  tr.push({ type: "scatter", mode: "lines+markers", name: "Share of half-hours running", x, y: on, yaxis: "y2", showlegend: false,
+    line: { color: css("--text-primary"), width: 2 }, marker: { size: 8, color: on.map((v) => (v != null && v < THERMAL_ON ? css("--surface-1") : css("--text-primary"))), line: { color: css("--text-primary"), width: 2 } },
+    hovertemplate: "<b>Flexible thermal running</b> %{x}<br>%{y:.0%} of half-hours above 20 MW<extra></extra>" });
+  plot("g-thrun", tr, { barmode: "stack", barcornerradius: 0, yaxis: { domain: [0.38, 1], title: { text: "GWh per month" } },
+    yaxis2: { domain: [0, 0.28], range: [0, 1], tickformat: ".0%", title: { text: "Running" } }, xaxis: { type: "category", anchor: "y2" },
+    shapes: [{ type: "line", xref: "paper", x0: 0, x1: 1, yref: "y2", y0: THERMAL_ON, y1: THERMAL_ON, line: { color: css("--text-muted"), width: 1, dash: "dash" } }] });
+}
+function monthlyGWh(test) { const m = {}; for (const r of D.rows) if (test(r)) m[r.date.slice(0, 7)] = (m[r.date.slice(0, 7)] || 0) + r.mwh / 1000; return m; }
+function curtailByMonth() {   // wind + solar curtailed share of offered potential, per month (all history)
+  const m = {}; for (const r of D.rows) { const f = st(r.st).fuel; if ((f === "wind" || f === "solar") && r.pot) { const k = r.date.slice(0, 7);
+    (m[k] ||= { c: 0, p: 0 }); m[k].c += r.cur || 0; m[k].p += r.pot; } }
+  return Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.p ? v.c / v.p : NaN]));
+}
+
+const DGROUPS = ["hydro", "geothermal", "wind", "solar", "thermal", "cogen", "other"];
+const DLABEL = { hydro: "Hydro", geothermal: "Geothermal", wind: "Wind (curtailed)", solar: "Solar (curtailed)", thermal: "Flexible thermal", cogen: "Cogeneration", other: "Other" };
+async function dispCard(reg) {
+  D.disp ||= await getJSON("data/ren/displace.json").catch(() => null);
+  if (!D.disp) { $("#g-disp").innerHTML = `<p class="muted">Not built yet - appears after the next nightly run.</p>`; return; }
+  const sc = S.dscope || "ni", c = Object.fromEntries(D.disp.cols.map((k, i) => [k, i]));
+  const rows = D.disp.rows.filter((r) => r[0] >= S.from && r[0] <= S.to);
+  const sum = (k) => rows.reduce((a, r) => a + (r[c[k]] || 0), 0);
+  const dis = sum("dis_mwh"), chg = sum("chg_mwh");
+  const D_ = Object.fromEntries(DGROUPS.map((g) => [g, sum(`${sc}_dis_${g}`)])), C_ = Object.fromEntries(DGROUPS.map((g) => [g, sum(`${sc}_chg_${g}`)]));
+  const other = sc === "ni" ? "nz" : "ni";
+  const thOther = sum(`${other}_dis_thermal`) - sum(`${other}_chg_thermal`);
+  $("#disp-tiles").innerHTML = tiles([
+    ["Battery discharge", fmtE(dis), `charging ${fmtE(chg)}`],
+    ["Flexible thermal displaced", fmtE(D_.thermal), dis ? `${pct(D_.thermal / dis)} of discharge` : ""],
+    ["Flexible thermal run for charging", fmtE(C_.thermal), chg ? `${pct(C_.thermal / chg)} of charging` : ""],
+    ["Net flexible thermal", fmtE(D_.thermal - C_.thermal), `${sc === "ni" ? "national offers" : "NI-only offers"}: ${fmtE(thOther)}`],
+    ["Hydro displaced / run for charging", `${fmtE(D_.hydro)} / ${fmtE(C_.hydro)}`, "hydro water is stored, so this mostly shifts it in time"],
+  ]);
+  // monthly diverging stacked bars
+  const months = [...new Set(rows.map((r) => r[0].slice(0, 7)))].sort(), x = months.map(monthLabel);
+  const mv = (k) => months.map((m) => rows.filter((r) => r[0].startsWith(m)).reduce((a, r) => a + (r[c[k]] || 0), 0) / 1000);
+  const tr = [];
+  for (const g of DGROUPS) {
+    const col = g === "thermal" ? css("--f-thermal") : g === "other" ? css("--f-other") : fuelColor(g);
+    const up = mv(`${sc}_dis_${g}`), dn = mv(`${sc}_chg_${g}`).map((v) => -v);
+    if (up.some((v) => v > 0.001)) tr.push({ type: "bar", name: DLABEL[g], legendgroup: g, x, y: up, marker: { color: col, line: { color: css("--surface-1"), width: 1 } },
+      hovertemplate: `<b>${DLABEL[g]}</b> %{x}<br>displaced %{y:,.2f} GWh<extra></extra>` });
+    if (dn.some((v) => v < -0.001)) tr.push({ type: "bar", name: DLABEL[g], legendgroup: g, showlegend: !up.some((v) => v > 0.001), x, y: dn,
+      marker: { color: tint(col.startsWith("#") ? col : "#888888", 0.55), line: { color: css("--surface-1"), width: 1 } },
+      hovertemplate: `<b>${DLABEL[g]}</b> %{x}<br>ran for charging %{customdata:,.2f} GWh<extra></extra>`, customdata: dn.map((v) => -v) });
+  }
+  plot("g-disp", tr, { barmode: "relative", barcornerradius: 0, xaxis: { type: "category" }, yaxis: { title: { text: "GWh (up: displaced · down: for charging)" }, zeroline: true } });
+  $("#disp-note").textContent = `${sc === "ni" ? "North Island offers only: the upper bound for thermal, since all four batteries are in the North Island and the HVDC can limit what the South Island sends north." : "National offers: the lower bound for thermal, assuming the HVDC never binds."} Pale bars below zero: plant that ran to supply the charging.`;
+  $("#t-disp").innerHTML = table([{ h: "Month", f: (r) => monthLabel(r.m) }, { h: "Discharge", f: (r) => fmtE(r.dis) },
+    { h: "Thermal displaced (NI-only)", f: (r) => fmtE(r.ni_d) }, { h: "Thermal displaced (national)", f: (r) => fmtE(r.nz_d) },
+    { h: "Charging", f: (r) => fmtE(r.chg) }, { h: "Thermal for charging (NI / national)", f: (r) => `${fmtE(r.ni_c)} / ${fmtE(r.nz_c)}` },
+    { h: "Net thermal (NI / national)", f: (r) => `${fmtE(r.ni_d - r.ni_c)} / ${fmtE(r.nz_d - r.nz_c)}` }],
+    months.map((m) => { const rr = rows.filter((r) => r[0].startsWith(m)), s2 = (k) => rr.reduce((a, r) => a + (r[c[k]] || 0), 0);
+      return { m, dis: s2("dis_mwh"), chg: s2("chg_mwh"), ni_d: s2("ni_dis_thermal"), nz_d: s2("nz_dis_thermal"), ni_c: s2("ni_chg_thermal"), nz_c: s2("nz_chg_thermal") }; }).reverse());
 }
 
 async function stackChart(reg) {
   const ms = monthsInRange(), files = await Promise.all(ms.map(monthFile));
   const w = ms.map((m) => datesInRange().filter((d) => d.startsWith(m)).length);
-  const keys = { hydro: ["hydro"], geothermal: ["geothermal"], wind: ["wind"], solar: ["solar"], gas: ["gas"], battery: ["battery"], coal: ["coal"], other: ["diesel", "other"] };
+  const keys = { hydro: ["hydro"], geothermal: ["geothermal"], wind: ["wind"], solar: ["solar"], gas: ["gas"], cogen: ["cogen"], battery: ["battery"], coal: ["coal"], other: ["diesel", "other"] };
   const x = Array.from({ length: 48 }, (_, i) => tpTime(i + 1)), tr = [];
   for (const f of STACK) {
     const y = new Array(48).fill(0); let W = 0;
@@ -556,19 +640,23 @@ async function monthStats(reg) {
 }
 async function slopeChart(reg) {
   const st_ = await monthStats(reg); D.monthStats = st_;
-  const x = st_.map((s) => monthLabel(s.m));
+  const files = await Promise.all(st_.map((s) => monthFile(s.m))), cur = curtailByMonth();
+  st_.forEach((s, i) => { s.on = files[i]?.thermal?.on?.[reg]; s.cur = cur[s.m]; });
+  const x = st_.map((s) => monthLabel(s.m)), hy = fuelColor("hydro"), th = css("--f-thermal");
+  const hNote = st_.map((s) => (s.cur > CURTAIL_HEAVY ? `<br><i>Wind + solar ${pct(s.cur)} curtailed: extra wind was curtailed rather than hydro backing off</i>` : ""));
+  const tNote = st_.map((s) => (s.on != null && s.on < THERMAL_ON ? `<br><i>Flexible thermal ran in only ${pct(s.on)} of half-hours: nothing left to push out</i>` : ""));
   plot("g-slope", [
-    { type: "bar", name: `Hydro (${reg})`, x, y: st_.map((s) => s.hydro.slope), marker: { color: fuelColor("hydro") }, customdata: st_.map((s) => s.hydro.r),
-      hovertemplate: "<b>Hydro</b> %{x}<br>%{y:.2f} MW per MW · r %{customdata:.2f}<extra></extra>" },
-    { type: "bar", name: `Thermal (${reg})`, x, y: st_.map((s) => s.thermal.slope), marker: { color: fuelColor("gas") }, customdata: st_.map((s) => s.thermal.r),
-      hovertemplate: "<b>Thermal</b> %{x}<br>%{y:.2f} MW per MW · r %{customdata:.2f}<extra></extra>" },
+    { type: "bar", name: `Hydro (${reg})`, x, y: st_.map((s) => s.hydro.slope), marker: { color: st_.map((s) => (s.cur > CURTAIL_HEAVY ? tint(hy, 0.3) : hy)) },
+      customdata: st_.map((s, i) => [s.hydro.r, hNote[i]]), hovertemplate: "<b>Hydro</b> %{x}<br>%{y:.2f} MW per MW · r %{customdata[0]:.2f}%{customdata[1]}<extra></extra>" },
+    { type: "bar", name: `Flexible thermal (${reg})`, x, y: st_.map((s) => s.thermal.slope), marker: { color: st_.map((s) => (s.on != null && s.on < THERMAL_ON ? tint(th, 0.3) : th)) },
+      customdata: st_.map((s, i) => [s.thermal.r, tNote[i]]), hovertemplate: "<b>Flexible thermal</b> %{x}<br>%{y:.2f} MW per MW · r %{customdata[0]:.2f}%{customdata[1]}<extra></extra>" },
   ], { barmode: "group", yaxis: { title: { text: "MW per MW of wind + solar" }, zeroline: true }, xaxis: { type: "category" } });
 }
 function rollChart() {
   const rows = D.rolling.filter((r) => r[0] >= S.from && r[0] <= S.to);
-  const line = (i, nm, f) => ({ type: "scatter", mode: "lines", name: nm, x: rows.map((r) => r[0]), y: rows.map((r) => r[i]), line: { color: fuelColor(f), width: 2 },
+  const line = (i, nm, f) => ({ type: "scatter", mode: "lines", name: nm, x: rows.map((r) => r[0]), y: rows.map((r) => r[i]), line: { color: f === "thermal" ? css("--f-thermal") : fuelColor(f), width: 2 },
     hovertemplate: `<b>${nm}</b> %{x}<br>r %{y:.2f}<extra></extra>` });
-  plot("g-roll", [line(1, "Hydro", "hydro"), line(3, "Thermal", "gas")], { yaxis: { range: [-1, 1], title: { text: "Correlation" }, zeroline: true }, hovermode: "x unified" });
+  plot("g-roll", [line(1, "Hydro", "hydro"), line(3, "Flexible thermal", "thermal")], { yaxis: { range: [-1, 1], title: { text: "Correlation" }, zeroline: true }, hovermode: "x unified" });
 }
 function dailyFuel(reg, fuels) {
   const m = new Map(); for (const r of D.R) { const s = st(r.st); if (fuels.includes(s.fuel) && (reg === "NZ" || s.island === reg)) m.set(r.date, (m.get(r.date) || 0) + r.mwh); }
@@ -600,11 +688,14 @@ async function flexChart(reg) {
       height: Math.max(300, 22 * hs.length + 60) });
 }
 async function thermalCheck(reg) {
-  scatterPair("g-th", ["gas", "coal", "diesel"], "Thermal", fuelColor("gas"), reg);
+  scatterPair("g-th", ["gas", "coal", "diesel"], "Flexible thermal", css("--f-thermal"), reg);
   const s = D.monthStats || [];
+  const faded = (ok, v) => (ok ? v : `<span class="muted">${v}</span>`);
   $("#t-th").innerHTML = table([{ h: "Month", f: (r) => monthLabel(r.m) },
-    { h: "Hydro slope", f: (r) => fmtN(r.hydro.slope, 2) }, { h: "Hydro r", f: (r) => fmtN(r.hydro.r, 2) },
-    { h: "Thermal slope", f: (r) => fmtN(r.thermal.slope, 2) }, { h: "Thermal r", f: (r) => fmtN(r.thermal.r, 2) }], s);
+    { h: "Thermal running", f: (r) => pct(r.on) }, { h: "Curtailed", f: (r) => pct(r.cur) },
+    { h: "Hydro slope", f: (r) => faded(!(r.cur > CURTAIL_HEAVY), fmtN(r.hydro.slope, 2)) }, { h: "Hydro r", f: (r) => faded(!(r.cur > CURTAIL_HEAVY), fmtN(r.hydro.r, 2)) },
+    { h: "Thermal slope", f: (r) => faded(!(r.on < THERMAL_ON), fmtN(r.thermal.slope, 2)) }, { h: "Thermal r", f: (r) => faded(!(r.on < THERMAL_ON), fmtN(r.thermal.r, 2)) }], s) +
+    `<div class="note">Grey figures: months when thermal ran in under ${pct(THERMAL_ON)} of half-hours, or wind and solar were more than ${pct(CURTAIL_HEAVY)} curtailed.</div>`;
 }
 
 // ===================== Notes =====================
@@ -623,6 +714,9 @@ function notes() {
     <li><b>Curtailment (estimate)</b>: wind and solar offers carry a "forecast of generation potential". Curtailed MWh = Σ max(0, potential − cleared) × 0.5 h, using the last offer for each half-hour. It includes both grid-driven and self-curtailment (for example, offering less when prices go negative), and relies on the generator's own forecast.</li>
     <li><b>Correlations</b>: half-hourly correlations come from monthly statistics combined exactly, so they cover whole months. The daily basis uses exactly the days selected. A farm counts as zero before it starts.</li>
     <li><b>Hydro response</b>: the slope of hydro MW against national wind + solar MW, half-hourly. −0.6 means hydro ran 0.6 MW lower for each extra MW of wind and solar. This shows association, not proof that hydro moved because of wind.</li>
+    <li><b>Flexible thermal vs cogeneration</b>: "flexible thermal" is the gas, coal and diesel plant that competes on price (Huntly units, Stratford, Junction Road, McKee, Whirinaki). Industrial cogeneration (Glenbrook Steel, Kinleith, Fonterra Whareroa, Kapuni; listed in <code>config/renewables.yaml</code>) runs on its host's heat demand, so it is shown as its own group and left out of every thermal response figure.</li>
+    <li><b>When a response figure means little</b>: when flexible thermal ran in fewer than ${pct(THERMAL_ON)} of half-hours in a month, there is almost nothing left for wind or batteries to push out, so its slope is near zero by construction. When more than ${pct(CURTAIL_HEAVY)} of wind and solar's offered potential was curtailed, extra wind was curtailed rather than met by hydro backing off. Both cases are faded.</li>
+    <li><b>What the batteries displaced (estimate)</b>: for every half-hour, using every generator's last energy offer and its cleared MW (wind and solar capped at their offered forecast). Battery discharge is filled from the cheapest offer tranches that were not dispatched: that is the plant the discharge kept out. Battery charging is traced to the most expensive tranches that were dispatched: that is the plant that ran to supply it. It's run twice, on North Island offers only (upper bound for thermal; all batteries are in the North Island) and on national offers (lower bound; assumes the HVDC never binds). It ignores transmission constraints and losses, unit commitment (a Huntly unit that was off can't start for one half-hour, so the estimate can overstate thermal), reserves (batteries carrying reserve frees other plant from it, which isn't counted), and that hydro water not used now is used later. Read it as "the next offer in the stack", not a market re-solve.</li>
     <li><b>Wind lulls</b>: the fleet capacity factor stays below ${pct(D.meta.settings.lull_cf || 0.1)} for ${D.meta.settings.lull_hours || 6}+ hours. <b>Geothermal outages</b>: runs of days below ${pct(D.meta.settings.geo_outage_cf || 0.6)} of the station's median output.</li>
   </ul>
   <h3>Sources</h3>

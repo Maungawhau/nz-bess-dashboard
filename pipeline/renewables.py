@@ -32,10 +32,10 @@ from . import emi
 TP_H = 0.5
 FUEL = {"WIN": "wind", "SOL": "solar", "GEO": "geothermal", "HYD": "hydro", "GAS": "gas", "CLG": "coal",
         "DSL": "diesel", "ELE": "battery"}
-THERMAL = ("gas", "coal", "diesel")
+THERMAL = ("gas", "coal", "diesel")                     # flexible thermal; cogeneration plants are split out
 FOCUS = ("wind", "solar", "geothermal")                 # one tab each, per-farm detail
-FUELS = ("hydro", "geothermal", "wind", "solar", "gas", "coal", "diesel", "battery", "other")
-AGG = ("wind", "solar", "geothermal", "hydro", "thermal", "battery", "intermittent")
+FUELS = ("hydro", "geothermal", "wind", "solar", "gas", "coal", "diesel", "cogen", "battery", "other")
+AGG = ("wind", "solar", "geothermal", "hydro", "thermal", "cogen", "battery", "intermittent")
 REGIONS = ("NZ", "NI", "SI")
 FLEET_DIR = "Datasets/Wholesale/Generation/GenerationFleet/Existing/"
 GENMD_DIR = "Datasets/Wholesale/Generation/Generation_MD/"
@@ -112,33 +112,44 @@ def station_meta(fleet: pd.DataFrame) -> dict:
 # One trading day
 # ---------------------------------------------------------------------------
 
-def read_forecast(d: date, units: set) -> pd.DataFrame | None:
-    """Latest offered forecast of generation potential per tp/poc/unit (wind and solar offer this)."""
+def read_energy_offers(d: date) -> pd.DataFrame | None:
+    """Latest energy offer tranches for every generating unit: tp, poc, unit, price, mw, forecast."""
     path = emi.find_file("offers", d)
     if path is None:
         return None
     emi.read_csv(path, nrows=1)                          # make sure it is in the local cache
     local = os.path.join(emi.LOCAL_DIR or emi.CACHE_DIR, path)
-    want = ["tp", "poc", "unit", "product", "is_latest", "forecast"]
+    want = ["tp", "poc", "unit", "product", "is_latest", "price", "mw", "forecast"]
     parts = []
     for ch in pd.read_csv(local, chunksize=500_000, low_memory=False, usecols=emi.usecols_for(want)):
         ch = emi.resolve(ch, want)
-        if "forecast" not in ch:
-            return None
-        ch = ch[ch["forecast"].notna()]
-        if ch.empty:
-            continue
         for c in ("poc", "unit", "product", "is_latest"):
             ch[c] = ch[c].fillna("").astype(str).str.strip().str.upper() if c in ch else ""
         ch = ch[ch["product"].str.startswith("ENERGY") & ch["is_latest"].str.startswith("Y")]
-        ch = ch[np.array([(p, u) in units for p, u in zip(ch["poc"], ch["unit"])], dtype=bool)]
-        parts.append(ch[["tp", "poc", "unit", "forecast"]])
+        if "forecast" not in ch:
+            ch["forecast"] = np.nan
+        parts.append(ch[["tp", "poc", "unit", "price", "mw", "forecast"]])
     if not parts:
+        return pd.DataFrame(columns=["tp", "poc", "unit", "price", "mw", "forecast"])
+    o = pd.concat(parts, ignore_index=True)
+    for c in ("tp", "price", "mw", "forecast"):
+        o[c] = pd.to_numeric(o[c], errors="coerce")
+    return o.dropna(subset=["tp", "price", "mw"])
+
+
+def forecast_from(offers: pd.DataFrame | None, units: set) -> pd.DataFrame | None:
+    """Offered forecast of generation potential per tp/poc/unit (wind and solar offer this)."""
+    if offers is None:
+        return None
+    f = offers[offers["forecast"].notna()]
+    f = f[np.array([(p, u) in units for p, u in zip(f["poc"], f["unit"])], dtype=bool)]
+    if f.empty:
         return pd.DataFrame(columns=["tp", "poc", "unit", "pot"])
-    f = pd.concat(parts)
-    f["tp"] = pd.to_numeric(f["tp"], errors="coerce")
-    f["forecast"] = pd.to_numeric(f["forecast"], errors="coerce")
     return f.groupby(["tp", "poc", "unit"], as_index=False)["forecast"].max().rename(columns={"forecast": "pot"})
+
+
+def read_forecast(d: date, units: set) -> pd.DataFrame | None:
+    return forecast_from(read_energy_offers(d), units)
 
 
 def compute_day(d: date, co: pd.DataFrame, ep: pd.DataFrame, fleet: pd.DataFrame, settings: dict,
@@ -368,6 +379,10 @@ def publish(ren: pd.DataFrame, market: pd.DataFrame, settings: dict, smeta: dict
                          "operator": m.get("operator", ""), "commissioned": m.get("commissioned"),
                          "mw": None if pd.isna(cap_last.get(s, np.nan)) else round(float(cap_last.get(s)), 1),
                          "first_seen": str(first_seen[s]) if s in first_seen else None, "units": m.get("units", [])})
+    cogen = set(rs.get("cogeneration", []) or [])
+    for x in stations:                     # industrial cogeneration runs on heat demand, not price: its own group
+        if x["id"] in cogen:
+            x["fuel"] = "cogen"
     S = {x["id"]: x for x in stations}
     fuel_of = {k: v["fuel"] for k, v in S.items()}
     isl_of = {k: v["island"] for k, v in S.items()}
@@ -429,7 +444,12 @@ def publish(ren: pd.DataFrame, market: pd.DataFrame, settings: dict, smeta: dict
         mean = M.mean(axis=0)
         C = (M - mean).T @ (M - mean)
         iu = np.triu_indices(len(corr_series))
+        th = hh[(hh["fuel"].isin(THERMAL)) & (hh["date"].map(lambda d: str(d)[:7]) == mth)]
+        thermal = {"on": {r: round(float((xm[f"@thermal:{r}"] > 20).mean()), 3) for r in REGIONS},
+                   "avg_mw": {r: round(float(xm[f"@thermal:{r}"].mean()), 1) for r in REGIONS},
+                   "gwh": {k: round(float(v), 2) for k, v in (th.groupby("station")["mw"].sum() * TP_H / 1000).items() if v > 0.005}}
         _dump(f"{out}/month/{mth}.json", {
+            "thermal": thermal,
             "profile": {k: [round(v, 1) for v in pr[k].tolist()] for k in prof_series},
             "corr": {"n": int(len(M)), "mean": _r(mean), "C": _r(C[iu])}})
 

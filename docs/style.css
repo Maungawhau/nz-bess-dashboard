@@ -80,10 +80,10 @@ a.ev:hover{border-color:var(--text-muted)}
 td.wrap{white-space:normal;text-align:left;min-width:150px}
 [hidden]{display:none!important}
 
-/* renewables page: fuel identity (validated stack order: hydro, geothermal, wind, solar, gas, battery, coal) */
-.viz-root{--f-hydro:#257de0;--f-geothermal:#f47230;--f-wind:#00b894;--f-solar:#f2a600;--f-gas:#ee7fac;--f-battery:#6a4ce2;--f-coal:#ec4647;--f-other:#c9c7c0;
+/* renewables page: fuel identity (validated stack order: hydro, geothermal, wind, solar, gas, cogen, battery, coal) */
+.viz-root{--f-hydro:#257de0;--f-geothermal:#f47230;--f-wind:#00b894;--f-solar:#f2a600;--f-gas:#ee7fac;--f-battery:#6a4ce2;--f-coal:#ec4647;--f-cogen:#008a17;--f-thermal:#ee7fac;--f-other:#c9c7c0;
   --s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--s6:#008a17;--s7:#6a4ce2;--s-other:#bdbbb4}
-@media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])) .viz-root{--f-hydro:#338ced;--f-geothermal:#e76624;--f-wind:#00a888;--f-solar:#d28e05;--f-gas:#e24d8b;--f-battery:#9887ef;--f-coal:#eb6263;--f-other:#55544f;
+@media (prefers-color-scheme:dark){:root:where(:not([data-theme="light"])) .viz-root{--f-hydro:#338ced;--f-geothermal:#e76624;--f-wind:#00a888;--f-solar:#d28e05;--f-gas:#e24d8b;--f-battery:#9887ef;--f-coal:#eb6263;--f-cogen:#0aac23;--f-thermal:#e24d8b;--f-other:#55544f;
   --s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s-other:#5d5c58}}
 .pagesw{margin-left:auto}
 .pagesw a{display:inline-block;padding:5px 12px;font-size:13px;color:var(--text-secondary);text-decoration:none;background:var(--surface-1)}

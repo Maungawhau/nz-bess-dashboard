@@ -21,6 +21,7 @@ from . import emi
 from . import events as E
 from . import constrained as C
 from . import renewables as R
+from . import stack_cf as SC
 
 CON_COLS = ["con_energy", "con_reserve", "con_charge", "con_total", "oom_mwh"]
 
@@ -51,7 +52,9 @@ def load_ren_config(path="config/renewables.yaml"):
             cfg = yaml.safe_load(f) or {}
     except FileNotFoundError:
         cfg = {}
-    return cfg.get("settings", {}) or {}, cfg.get("overrides", {}) or {}
+    st = dict(cfg.get("settings", {}) or {})
+    st["cogeneration"] = cfg.get("cogeneration", []) or []
+    return st, cfg.get("overrides", {}) or {}
 
 
 def load_fleet():
@@ -99,6 +102,7 @@ def _publish_ren(settings, warnings, market, fleet=None, check_genmd=True):
             fleet = R.load_fleet(load_ren_config()[1])
         genmd = R.genmd_check(ren, fleet, warnings) if check_genmd else _json_or(R.GENMD_FILE, {})
         R.publish(ren, market, settings, R.station_meta(fleet), warnings, genmd)
+        SC.publish(SC.read_all(), R.OUT)
     except Exception as e:
         import traceback
         traceback.print_exc()
@@ -172,22 +176,32 @@ def run(start=None, end=None, skip_displacement=False, publish_only=False):
         rfleet = None
         warnings.append(f"Renewables: could not read EMI's plant list ({type(e).__name__}: {e})")
     ren_units = set() if rfleet is None else set(zip(*[rfleet.loc[rfleet["fuel"].isin(["wind", "solar"]), c] for c in ("poc", "unit")]))
-    new_ren, ren_warn = [], []      # renewables warnings go to the renewables page, not the battery page
+    new_ren, new_cf, ren_warn = [], [], []      # renewables warnings go to the renewables page, not the battery page
+    cogen = set(settings["renewables"].get("cogeneration", []) or [])
+    isl_of = {s["id"]: s["island"] for s in _json_or("docs/data/ren/meta.json", {}).get("stations", [])}
 
-    def ren_day(d, co):
+    def ren_day(d, co, bt, need_ren=True, need_cf=True):
+        """Renewables rows and the battery offer-stack counterfactual for one day (one read of the offers file)."""
         if rfleet is None or co is None:
             return
-        ep = B.energy_prices(d)
-        if ep is None:
-            return
         try:
-            fc = R.read_forecast(d, ren_units)
+            offers = R.read_energy_offers(d)
         except Exception as e:
-            fc = None
-            ren_warn.append(f"{d}: renewables forecast: {type(e).__name__}: {e}")
-        r, w = R.compute_day(d, co, ep, rfleet, settings, fc)
-        ren_warn.extend(w)
-        new_ren.append(r)
+            offers = None
+            ren_warn.append(f"{d}: offers: {type(e).__name__}: {e}")
+        if need_ren:
+            ep = B.energy_prices(d)
+            if ep is not None:
+                r, w = R.compute_day(d, co, ep, rfleet, settings, R.forecast_from(offers, ren_units))
+                ren_warn.extend(w)
+                new_ren.append(r)
+        if need_cf and offers is not None and bt is not None and not bt.empty:
+            try:
+                x = SC.compute_day(d, co, offers, bt, rfleet, cogen, isl_of)
+                if not x.empty:
+                    new_cf.append(x)
+            except Exception as e:
+                ren_warn.append(f"{d}: battery stack counterfactual: {type(e).__name__}: {e}")
 
     tp_all = _read_parts("tp")
     disp_all = _read_parts("displacement")
@@ -213,7 +227,7 @@ def run(start=None, end=None, skip_displacement=False, publish_only=False):
                     t = t.merge(con.drop(columns="date"), on=["bess", "tp"], how="left")
             t = _with_con(t)
             try:
-                ren_day(d, co)
+                ren_day(d, co, t)
             except Exception as e:
                 ren_warn.append(f"{d}: renewables: {type(e).__name__}: {e}")
             new_tp.append(t)
@@ -254,13 +268,15 @@ def run(start=None, end=None, skip_displacement=False, publish_only=False):
     # renewables for days in the history that don't have them yet (cleared offers + prices + offers)
     if rfleet is not None:
         have_ren = R.done_days() | {d for d in done_days}
+        have_cf = SC.done_days() | {d for d in done_days}
         allds = sorted((set(tp_all["date"]) if not tp_all.empty else set()) | set(done_days))
-        todo_r = [d for d in allds if d not in have_ren][: settings["renewables"].get("max_new_days_per_run", 400)]
+        todo_r = [d for d in allds if d not in have_ren or d not in have_cf][: settings["renewables"].get("max_new_days_per_run", 400)]
         if todo_r:
-            print(f"back-filling renewables for {len(todo_r)} day(s)")
+            print(f"back-filling renewables / battery stack counterfactual for {len(todo_r)} day(s)")
         for d in todo_r:
             try:
-                ren_day(d, B.cleared_long(d))
+                bt = tp_all[tp_all["date"] == d] if not tp_all.empty else None
+                ren_day(d, B.cleared_long(d), bt, need_ren=d not in have_ren, need_cf=d not in have_cf)
                 print(f"  {d}: renewables ok")
             except Exception as e:
                 ren_warn.append(f"{d}: renewables: {type(e).__name__}: {e}")
@@ -268,6 +284,8 @@ def run(start=None, end=None, skip_displacement=False, publish_only=False):
                 emi.clear_cache()
     if new_ren:
         R.write_days(pd.concat([x for x in new_ren if not x.empty], ignore_index=True))
+    if new_cf:
+        SC.write_days(pd.concat(new_cf, ignore_index=True))
 
     new_mkt = [m for m in new_mkt if not m.empty]
     if new_mkt:

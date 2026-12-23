@@ -95,6 +95,10 @@ def main(base, a, b):
                 if cleared > 0.05:
                     add_co.append([d.isoformat(), tp, ts(d, tp), "Injection", poc, u, "North Island" if isl == "NI" else "South Island",
                                    "X", round(cleared, 2), None, None])
+                if f not in ("WIN", "SOL"):
+                    px = {"GEO": (0.01, 0.01), "HYD": (40, 160), "GAS": (180, 320)}[f]
+                    for k, (share, pp) in enumerate(((0.6, px[0]), (0.4, px[1]))):
+                        add_of.append([d.isoformat(), tp, poc, u, "X", "Energy", "Injection", "", k + 1, round(mw * share / (2 if n == "Arapuni" else 1), 2), pp, "Y", None])
                 if f in ("WIN", "SOL"):
                     add_of.append([d.isoformat(), tp, poc, u, "X", "Energy", "Injection", "", 1, round(pot, 2), 0.01, "Y", round(pot, 2)])
                     add_of.append([d.isoformat(), tp, poc, u, "X", "Energy", "Injection", "", 1, round(pot, 2), 0.01, "N", round(pot * 0.9, 2)])
