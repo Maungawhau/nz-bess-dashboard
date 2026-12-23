@@ -9,7 +9,9 @@ For every trading period, using the last energy offer of every generating unit a
 Both are run twice: on the whole national stack, and on North Island offers only (all batteries are in the NI;
 when the HVDC is constrained northwards the replacement has to come from the NI). The truth usually sits between.
 
-It ignores transmission constraints and losses, unit commitment (a slow plant that was off can't start for one
+Only offers priced at/above the node's final price can replace discharge, and only dispatched offers priced
+at/below it can be backed off for charging (cheaper offers that didn't run were physically held back; dearer
+ones that ran were constrained on). It otherwise ignores transmission constraints and losses, unit commitment (a slow plant that was off can't start for one
 half-hour), reserve co-optimisation, and the fact that hydro water not used now is used later. It is a
 short-run "next offer in the stack" estimate, not a market re-solve.
 """
@@ -58,7 +60,7 @@ def _take(price, qty, fuel, need, ascending=True):
 
 
 def compute_day(d: date, co: pd.DataFrame, offers: pd.DataFrame, bt: pd.DataFrame, fleet: pd.DataFrame,
-                cogen: set, island_of: dict) -> pd.DataFrame:
+                cogen: set, island_of: dict, ep: pd.DataFrame | None = None, ref_nodes: dict | None = None) -> pd.DataFrame:
     """One row per trading period. bt: battery rows (tp, discharge_mw, charge_mw) for the day."""
     if offers is None or offers.empty or bt is None or bt.empty:
         return pd.DataFrame()
@@ -82,6 +84,20 @@ def compute_day(d: date, co: pd.DataFrame, offers: pd.DataFrame, bt: pd.DataFram
     c = clr.reindex(pd.MultiIndex.from_frame(o[["tp", "poc", "unit"]])).fillna(0).to_numpy()
     o["disp"] = np.minimum((c - o["prev"]).clip(lower=0), o["eff"])
     o["spare"] = o["eff"] - o["disp"]
+    # Only offers on the right side of the node's price can move: an offer priced below the price that still
+    # didn't run was held back by ramp, transmission or forecast limits and would not have run without the
+    # batteries either; an offer priced above the price that ran was constrained on and would keep running.
+    if ep is not None and not ep.empty:
+        p = ep.assign(poc=ep["poc"].str.upper())[["tp", "poc", "price"]].rename(columns={"price": "node_px"})
+        p["tp"] = pd.to_numeric(p["tp"])
+        o = o.merge(p, on=["tp", "poc"], how="left")
+        if ref_nodes:
+            ref = {i: p[p["poc"] == str(n).upper()].set_index("tp")["node_px"] for i, n in ref_nodes.items()}
+            gap = o["node_px"].isna()
+            o.loc[gap, "node_px"] = [ref.get(i, pd.Series(dtype=float)).get(t, np.nan) for i, t in zip(o.loc[gap, "isl"], o.loc[gap, "tp"])]
+        px_ok = o["node_px"].notna()
+        o.loc[px_ok & (o["price"] < o["node_px"] - 0.01), "spare"] = 0.0
+        o.loc[px_ok & (o["price"] > o["node_px"] + 0.01), "disp"] = 0.0
 
     b = bt.groupby("tp")[["discharge_mw", "charge_mw"]].sum()
     rows = []

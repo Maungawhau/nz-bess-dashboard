@@ -197,7 +197,7 @@ def run(start=None, end=None, skip_displacement=False, publish_only=False):
                 new_ren.append(r)
         if need_cf and offers is not None and bt is not None and not bt.empty:
             try:
-                x = SC.compute_day(d, co, offers, bt, rfleet, cogen, isl_of)
+                x = SC.compute_day(d, co, offers, bt, rfleet, cogen, isl_of, B.energy_prices(d), settings.get("reference_nodes"))
                 if not x.empty:
                     new_cf.append(x)
             except Exception as e:
